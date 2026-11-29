@@ -114,7 +114,7 @@ CoSkyClientOptions(listOf("cosky.internal:9090")) {
 }
 ```
 
-See [Security](./security.md#tls). For anything else, `channelFactory` builds the gRPC channel yourself.
+See [Security](./security.md#tls). The client's channel runs over Java's NIO. For anything else, `channelFactory` builds the gRPC channel yourself.
 
 ## Writing
 

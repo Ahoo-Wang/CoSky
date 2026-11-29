@@ -115,6 +115,12 @@ token 被拒绝的应用无法启动，它以 `CoSky refused to register service
 
 要保留快照，就用 `cosky.snapshot.dir`（`COSKY_SNAPSHOT_DIR`）给它一个可写的目录，比如挂载的卷。如果是设置的目录不可写而出现警告，也可以用 `cosky.snapshot.enabled=false`（`COSKY_SNAPSHOT_ENABLED=false`）关掉快照。在 Kubernetes 中，快照只有放在持久卷上才能在重启后保留，所以没有持久卷的 Pod 不用快照也不会损失什么。设置的目录变得可写之后，客户端会记录 `Writes snapshots under ... again`，不需要重启。
 
+## server 断开后应用占满一个核
+
+客户端早于 8.0.1 时，在 Linux 上，server 断开（比如它的 Pod 被杀掉）的那几秒里，每个应用的 CPU 可能升到接近一整个核，有些应用在重连之后还会这样持续两三分钟。忙的线程是 `grpc-default-worker`：gRPC 的 epoll 传输的事件循环，它一直被唤醒却读不到东西。不会丢失任何数据，但 HorizontalPodAutoscaler 会把它当成负载扩容，新 Pod 自己的启动又会把 CPU 推得更高。滚动重启不会引起它。
+
+从 8.0.1 起，客户端的通道使用 Java 的 NIO，这时它保持空闲。较早的客户端，可以在应用的 JVM 参数中加上 `-Dio.grpc.netty.shaded.io.netty.transport.noNative=true`：它把这个 JVM 中所有 `grpc-netty-shaded` 的通道都换成 NIO。让 server 运行[多个副本](./deployment.md)也有帮助，因为一个副本出故障只会带走它那一份客户端。
+
 ## cosky_watch_gone_total 上升
 
 不能从原来位置续传的客户端会读取它 watch 的内容的一份新快照。这需要一次读取，但不会丢失任何东西。原因说明了为什么：
