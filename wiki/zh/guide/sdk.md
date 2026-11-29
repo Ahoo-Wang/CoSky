@@ -114,7 +114,7 @@ CoSkyClientOptions(listOf("cosky.internal:9090")) {
 }
 ```
 
-详见[安全](./security.md#tls)。其他情况可以用 `channelFactory` 自己构建 gRPC 通道。
+详见[安全](./security.md#tls)。客户端的通道使用 Java 的 NIO。其他情况可以用 `channelFactory` 自己构建 gRPC 通道。
 
 ## 写入
 

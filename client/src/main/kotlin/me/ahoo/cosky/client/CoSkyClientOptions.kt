@@ -13,11 +13,12 @@
 
 package me.ahoo.cosky.client
 
-import io.grpc.Grpc
 import io.grpc.ManagedChannel
-import io.grpc.ManagedChannelBuilder
 import io.grpc.TlsChannelCredentials
+import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder
+import io.grpc.netty.shaded.io.netty.channel.socket.nio.NioSocketChannel
 import me.ahoo.cosky.api.validation.Limits
+import java.net.InetSocketAddress
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
@@ -73,15 +74,22 @@ class CoSkyClientOptions private constructor(builder: Builder) {
         }
     }
 
+    /**
+     * A channel over Java's NIO, not epoll: on Linux, epoll's event loop was seen spinning at a whole core when the
+     * server went away and for minutes after the client reconnected, while NIO stayed idle. A [Builder.channelFactory]
+     * can build another.
+     */
     private fun defaultChannel(endpoint: String): ManagedChannel {
         val channel = if (tls) {
             val credentials = TlsChannelCredentials.newBuilder()
             tlsTrustedCertificates?.let { credentials.trustManager(it.toFile()) }
-            Grpc.newChannelBuilder(endpoint, credentials.build())
+            NettyChannelBuilder.forTarget(endpoint, credentials.build())
         } else {
-            ManagedChannelBuilder.forTarget(endpoint).usePlaintext()
+            NettyChannelBuilder.forTarget(endpoint).usePlaintext()
         }
         return channel
+            .channelType(NioSocketChannel::class.java, InetSocketAddress::class.java)
+            .eventLoopGroup(NioTransport.group)
             .keepAliveTime(keepAliveTime.inWholeMilliseconds, TimeUnit.MILLISECONDS)
             .keepAliveTimeout(keepAliveTimeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)
             .build()
@@ -162,7 +170,10 @@ class CoSkyClientOptions private constructor(builder: Builder) {
         /** A PEM file of the certificates to trust, for a private CA. The JVM's trust store decides otherwise. */
         var tlsTrustedCertificates: Path? = null
 
-        /** Builds the gRPC channel to an endpoint instead, for anything the settings above do not cover. */
+        /**
+         * Builds the gRPC channel to an endpoint instead, for anything the settings above do not cover. The default
+         * channel runs over Java's NIO.
+         */
         var channelFactory: ((String) -> ManagedChannel)? = null
 
         fun build(): CoSkyClientOptions = CoSkyClientOptions(this)

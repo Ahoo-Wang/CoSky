@@ -115,6 +115,12 @@ The client writes its snapshots under `~/.cosky`, and a container user often has
 
 To keep snapshots, give it a directory it may write, such as a mounted volume, with `cosky.snapshot.dir` (`COSKY_SNAPSHOT_DIR`). To be rid of the warning about a directory set on purpose, turn snapshots off with `cosky.snapshot.enabled=false` (`COSKY_SNAPSHOT_ENABLED=false`). In Kubernetes a snapshot outlives a restart only on a persistent volume, so a pod without one loses nothing without them. Once a directory set on purpose can be written, the client says `Writes snapshots under ... again`, with no restart.
 
+## Applications spend a core after the server goes away
+
+With a client older than 8.0.1, on Linux, each application can climb to about a whole core for a few seconds when the server goes away, as when its pod is killed, and some stay there for a couple of minutes after reconnecting. The busy thread is `grpc-default-worker`: the event loop of gRPC's epoll transport, which keeps waking with nothing to read. Nothing is lost, but a HorizontalPodAutoscaler takes it for load, and the new pods' own start pushes it further. A rolling restart does not cause it.
+
+From 8.0.1 the client's channel runs over Java's NIO, which stays idle. On an earlier client, add `-Dio.grpc.netty.shaded.io.netty.transport.noNative=true` to the application's JVM options: it moves every channel of `grpc-netty-shaded` in that JVM to NIO. Running the server with [several replicas](./deployment.md) also helps, as a replica that fails takes only its share of the clients with it.
+
 ## Clients start over: cosky_watch_gone_total rises
 
 A client that cannot resume where it was reads a fresh snapshot of what it watches. That costs a read, and loses nothing. The reason says why:
