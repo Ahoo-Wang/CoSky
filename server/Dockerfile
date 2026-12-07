@@ -12,7 +12,7 @@ ARG WORK_HOME=/opt/${APP_NAME}
 
 # Eclipse Temurin's JRE on Ubuntu 24.04 LTS, pinned by digest so that a build is reproducible; Renovate proposes the
 # next digest. A JRE: the server needs no compiler, and a smaller image has fewer packages to patch.
-FROM eclipse-temurin:25-jre-noble@sha256:f3dd0838e69b881cc382237d5901e74ae3705b1056ad964b2e0e523b174fef99 AS base
+FROM eclipse-temurin:25-jre-noble@sha256:22979b66470fe2b26bfe2716793388ddcc131cc6965772f1d0383c8154138fdd AS base
 
 FROM base AS build
 ARG WORK_HOME
