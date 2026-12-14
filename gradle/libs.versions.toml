@@ -27,7 +27,7 @@ dokka = "2.2.0"
 kotlin = "2.4.10"
 publish-Plugin = "2.0.0"
 jmh-plugin = "0.7.3"
-protobuf-plugin = "0.10.0"
+protobuf-plugin = "0.10.1"
 [libraries]
 spring-boot-dependencies = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
 spring-cloud-dependencies = { module = "org.springframework.cloud:spring-cloud-dependencies", version.ref = "spring-cloud" }
