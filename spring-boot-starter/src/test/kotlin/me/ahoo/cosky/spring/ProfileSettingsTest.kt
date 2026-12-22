@@ -57,7 +57,7 @@ class ProfileSettingsTest {
         store.apply(namespace, listOf(Mutation.Put(placed)), "test")
     }
 
-    private fun application(vararg arguments: String): ConfigurableApplicationContext =
+    private fun application(): ConfigurableApplicationContext =
         SpringApplicationBuilder(Application::class.java).run(
             "--spring.application.name=order",
             "--spring.grpc.server.enabled=false",
@@ -66,7 +66,6 @@ class ProfileSettingsTest {
             "--spring.profiles.active=prod",
             "--cosky.snapshot.enabled=false",
             "--cosky.config.load-timeout=3s",
-            *arguments,
         )
 
     private fun file(name: String, content: String) = directory.resolve(name).writeText(content.trimIndent())
@@ -164,7 +163,7 @@ class ProfileSettingsTest {
     }
 
     @Test
-    fun `a profile may set anything else, or turn CoSky off`() {
+    fun `a profile may set anything else`() {
         dev.write("dev", "db: dev")
         file(
             "application.yaml",
@@ -176,16 +175,37 @@ class ProfileSettingsTest {
             ---
             spring.config.activate.on-profile: prod
             cosky.registry.weight: 5
+            """,
+        )
+
+        application().use {
+            it.environment.getProperty("db").assert().isEqualTo("dev")
+            it.environment.getProperty("cosky.registry.weight").assert().isEqualTo("5")
+        }
+    }
+
+    @Test
+    fun `a profile that turns CoSky off starts whatever else it sets, and is not warned`(output: CapturedOutput) {
+        dev.write("dev", "db: dev")
+        file(
+            "application.yaml",
+            """
+            spring.config.import: "cosky:$CONFIG"
+            cosky:
+              endpoints: ${dev.endpoint}
+              namespace: dev
             ---
-            spring.config.activate.on-profile: off
+            spring.config.activate.on-profile: prod
             cosky:
               enabled: false
+              endpoints: ${prod.endpoint}
               namespace: elsewhere
             """,
         )
 
-        application().use { it.environment.getProperty("db").assert().isEqualTo("dev") }
-        application("--spring.profiles.active=off").close()
+        application().use { it.environment.getProperty("cosky.enabled").assert().isEqualTo("false") }
+
+        output.toString().assert().doesNotContain("cosky.namespace is").doesNotContain("cosky.endpoints is")
     }
 
     @Test
