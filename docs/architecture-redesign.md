@@ -864,6 +864,11 @@ Redis 主从切换或重启可能丢失最后约 1 秒的写入。此后 `rev` �
 4. 向该 namespace 所有 watcher 发送 `gone`,客户端重新 List;
 5. 记录 ERROR 日志与指标 `cosky_revision_regression_total`。
 
+Redis 可能暂时拒绝更换 epoch:按 §5.3 设置了 `min-replicas-to-write` 时,刚提升的主节点还没有副本,只读的 `tail.lua` 照常应答,写入一律被拒绝。
+此时不执行第 1 步:保留最后的视图继续服务读请求和 watcher,每个轮询间隔重试,直到换掉 epoch。这期间谁也写不进去,旧视图与 Redis 的差别只有丢失的那几次写入,
+从它得到的位置在更换后都会收到 `gone`;而没有视图会让所有副本同时退出就绪,`_system` 分叉时还会让所有请求无法鉴权。
+重试时不能忘记分叉:跟随方保留已应用的位置和 `m`,写入恢复后 revision 即使先涨回原值,下一次读取仍会发现分叉。
+
 其他副本下次读取时得到 `EPOCH`,执行第 1、3、4 步。离线客户端重连时带旧 `from_epoch`,同样收到 `gone`。
 `_system` 适用同样的规则,token 与权限缓存随重新加载重建。
 
@@ -993,7 +998,7 @@ me.ahoo.cosky.server
   `<filter>` 是 Config 名或服务名的 SHA-256:253 字符的 Config 名加上前后缀会超过文件名上限,不区分大小写的文件系统上只差大小写的名字也会共用一个文件。
   `serverKey` 是端点列表和 token ID 的哈希,不需要新增 RPC,还能隔离同一主机上不同身份的进程。`snapshotDir` 默认 `~/.cosky`,可关闭。
 - **快照安全**:不加密,客户端没有地方安全存放密钥。目录权限 `0700`、文件权限 `0600`,没有 POSIX 权限的文件系统(如 Windows)沿用所在目录的权限;`snapshot-include-config = false` 时 Config 不落盘。
-- **启动**:有快照则立即以快照初始化 `StateFlow`(状态 `Degraded`),连接成功后从快照位置续传。`load()` 遇到只来自快照的视图时,最多等 1 秒等 server 的回应(快照、事件或进度书签),以免把过时的快照、或同一地址上另一个 server 的快照当作事实(例如快照里没有实例而 server 上有);流一结束(没有 server 应答)就立即用快照。server 对从快照位置续传的 watch,追上后立即发一次 `progress`,所以快照本就是最新的时候不必等满。
+- **启动**:有快照则立即以快照初始化 `StateFlow`(状态 `Degraded`),连接成功后从快照位置续传。`load()` 遇到只来自快照的视图时,最多等 1 秒等 server 的回应(快照、事件或进度书签),以免把过时的快照、或同一地址上另一个 server 的快照当作事实(例如快照里没有实例而 server 上有);流一结束(没有 server 应答)就立即用快照。这 1 秒从 watch 建立算起,每个 watch 只等一次:负载均衡的每次调用都会 `load()`,逐次等待会在 server 全部不可用时把每个业务调用拖慢 1 秒。server 对从快照位置续传的 watch,追上后立即发一次 `progress`,所以快照本就是最新的时候不必等满。
 - **重连**:指数退避 100 ms → 10 s,带抖动,端点轮换;连接成功后立即发送 KeepAlive,不等下一周期。
   每次都新建 channel 并关闭旧的:多个端点时连下一个,只有一个端点时再连它一次。不能服务的副本(落后或读不到 store,D29)以结束整条流让客户端离开;复用原连接只会回到它,而到 Kubernetes Service 的新 TCP 连接可能落到另一个副本。channel 在锁外创建(工厂可能读 PEM 文件或做应用自己的事,会阻塞),同一次失败只换一次,关闭后创建的立即关闭;创建失败时保留当前 channel,下次失败再试下一个。
   server 默认在连接约 30 分钟(±10%)后结束它(`spring.grpc.server.keepalive.connection.max-age`,流再有 5 秒),客户端经 Service 重连,滚动更新或扩容后连接因此重新分布。
@@ -1075,7 +1080,7 @@ cosky:
 
 | 集成点 | 实现 |
 |---|---|
-| 配置加载 | `ConfigDataLocationResolver` + `ConfigDataLoader`,前缀 `cosky:`;按 `ConfigSpec.format` 选择解析器:YAML 和 JSON 用 YAML 解析器,PROPERTIES 用 properties 解析器,TEXT 整体成为一个以配置名命名的属性。Config 不存在,或超过 `config.load-timeout` 仍无法确定时,没有 `optional:` 的导入使启动失败 |
+| 配置加载 | `ConfigDataLocationResolver` + `ConfigDataLoader`,前缀 `cosky:`;按 `ConfigSpec.format` 选择解析器:YAML 和 JSON 用 YAML 解析器,PROPERTIES 用 properties 解析器,TEXT 整体成为一个以配置名命名的属性。Config 不存在,或超过 `config.load-timeout` 仍无法确定时,没有 `optional:` 的导入使启动失败。Spring 在确定 profile 之前就加载文档中的导入,确定后再解析一次:此时 `cosky.namespace` 或 `cosky.endpoints` 已不同,而 Config 已从原来的位置加载(如同一文件中某个 profile 的文档改了 namespace),则拒绝启动并说明如何调整,否则应用会带着另一个环境的配置运行。不改为确定 profile 之后才加载(Spring Cloud Config 的做法):那样 Config 总是高于同一文档的其他导入,也不能再设置 `spring.profiles.active`,会悄悄改变已有应用的行为。`application-<profile>.yaml` 在导入之后才读取,其中的设置对导入和客户端都不起作用,启动时记 WARN |
 | 配置刷新 | Config 变化时发布 Spring Cloud `RefreshEvent`(classpath 有 `spring-cloud-context` 时生效)。以加载时看到的内容为基准(丢写后 revision 可能重复),所以加载后、开始监听前的变化不会漏;启动时不存在的 `optional:` Config 出现后同样触发。刷新失败(如内容无法解析)只记日志,旧值不变,下次变化继续刷新。Spring Cloud 刷新时只添加或替换属性源,从不删除,所以 `optional` 的 Config 消失时用同名的空属性源替换旧值;必选的 Config 消失时保留旧值并告警。某个 Config 的 `spring.config.import` 去掉了另一个 Config 时,后者的加载器不再运行,无从替换:每次刷新把这一轮导入的结果写进 Environment 后(刷新发布的 `EnvironmentChangeEvent`,在清空刷新作用域之前;自动刷新、应用自己调用 `ContextRefresher.refresh` 或只调用 `refreshEnvironment` 都会发出),把这一轮没有任何导入加载过的 Config 的属性源从 Environment 中移除,结束它的 Watch,再为移除的键发布 `EnvironmentChangeEvent`,让 `@ConfigurationProperties` 重新绑定;仍被另一个导入引用的照常保留。一轮导入以加载器实例为界:Spring 每轮都新建加载器。一轮还以 `EnvironmentPostProcessor` 为界:导入之前的一个开始新的一轮,最后一个标记这一轮完整走完。刷新失败不发事件,Environment 不变,它加载过什么也不计入下一轮;此后别处发布的 `EnvironmentChangeEvent`(如通过 `env` 端点设置属性)遇到的是没有走完的一轮,同样不清理(#1263);一轮什么都没加载时不清理,以免误删(#1221)。 |
 | 服务发现 | `DiscoveryClient` 和 `ReactiveDiscoveryClient` 读本地视图;首次读取一个 service 时最多等待 `discovery.load-timeout`,避免把未知当成空。`getServices` 会 watch 整个 namespace 的 Instance,只在确实需要全量列表时才有这个开销 |
 | 负载均衡 | 提供 Spring Cloud LoadBalancer 的 `ServiceInstanceListSupplier`,LB 算法交给 Spring Cloud |

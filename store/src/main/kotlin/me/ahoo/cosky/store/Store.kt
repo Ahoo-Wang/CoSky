@@ -57,7 +57,8 @@ interface Store : AutoCloseable {
      * Revisions after [from] in order, then new ones as they happen. The flow is cold: cancelling the collection
      * stops the reading. It completes when [namespace] stops being active.
      *
-     * A store that finds the timeline forked replaces the epoch before failing the flow (§6.4).
+     * A store that finds the timeline forked replaces the epoch before failing the flow (§6.4), and goes on trying
+     * while it cannot: ending the flow would forget the fork.
      *
      * @throws RevisionGoneException when [from] fell out of the log window.
      * @throws TimelineDivergedException when [from] is not on the current timeline.

@@ -29,7 +29,34 @@ cosky:
 - `cosky:` 不带 `optional:` 时，Config 加载失败会让应用启动失败，包括连不上任何 server 且没有快照的情况。server 拒绝时会立即失败，日志中会说明原因。
 - YAML 和 JSON 按 YAML 解析，properties 按 properties 解析。TEXT 类型的 Config 成为一个以 Config 名命名的属性。
 - `cosky.config.load-timeout`（5 秒）限制一次导入等待 server 的时间。
-- 导入时使用读取到该文件为止已知的 `cosky.*` 连接，所以这些设置要放在同一个文件或环境变量中。Spring 先读 `application.yaml`，再读 `application-prod.yaml`，后者的设置对前者中的导入不起作用。
+- 导入时使用读取到该文档为止已知的 `cosky.*` 连接，所以这些设置要放在同一个文档或环境变量中。见[按 profile 设置](#按-profile-设置)。
+
+### 按 profile 设置
+
+Spring 在确定生效的 profile 之前就加载文档中的导入。各个 profile 使用不同的 namespace 或 server 时，让每个 profile 各有自己的导入：
+
+```yaml
+spring:
+  config:
+    activate.on-profile: dev
+    import: "cosky:order-service.yaml"
+cosky:
+  endpoints: cosky.dev:9090
+  namespace: dev
+---
+spring:
+  config:
+    activate.on-profile: prod
+    import: "cosky:order-service.yaml"
+cosky:
+  endpoints: cosky.internal:9090
+  namespace: prod
+```
+
+也可以通过环境变量 `COSKY_ENDPOINTS` 和 `COSKY_NAMESPACE` 设置，所有 profile 共用一个导入。
+
+- **导入在公共文档中，`cosky.namespace` 或 `cosky.endpoints` 在某个 profile 的文档中：** 还不知道该 profile 的设置时，Config 已经从公共的位置加载。应用会拒绝启动并说明原因，而不是带着另一个环境的配置运行。8.0.1 及之前的版本会带着它启动。
+- **导入在 `application.yaml` 中，设置在 `application-prod.yaml` 中：** Spring 之后才读取后者，所以这些设置对导入不起作用，对导入建立的连接也不起作用，而服务发现和注册用的是同一个连接。应用启动时会记录一条警告。
 
 ## 实时刷新
 

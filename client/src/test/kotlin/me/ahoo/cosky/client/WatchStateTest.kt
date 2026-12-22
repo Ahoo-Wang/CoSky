@@ -172,6 +172,14 @@ class WatchStateTest {
     }
 
     @Test
+    fun `a view known only from a snapshot waits once, however often it is read`() = runBlocking<Unit> {
+        val restored = restored(MutableStateFlow(0L))
+        withTimeout(3.seconds) { restored.awaitKnown() }
+        // As a load-balanced call does each time, for as long as no server answers.
+        withTimeout(500.milliseconds) { repeat(10) { restored.awaitKnown() } }
+    }
+
+    @Test
     fun `a new watch knows nothing`() {
         state.hasPosition.assert().isFalse()
         names().assert().isEmpty()

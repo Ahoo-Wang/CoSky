@@ -13,6 +13,7 @@
 
 package me.ahoo.cosky.server.watch
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -30,11 +31,13 @@ import me.ahoo.cosky.api.v1.Resource
 import me.ahoo.cosky.api.v1.configSpec
 import me.ahoo.cosky.api.v1.objectMeta
 import me.ahoo.cosky.api.v1.resource
+import me.ahoo.cosky.server.observe.CoSkyMetrics
 import me.ahoo.cosky.store.ChangeBatch
 import me.ahoo.cosky.store.Mutation
 import me.ahoo.cosky.store.Position
 import me.ahoo.cosky.store.RevisionGoneException
 import me.ahoo.cosky.store.Store
+import me.ahoo.cosky.store.StoreUnavailableException
 import me.ahoo.cosky.store.memory.MemoryStore
 import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.Test
@@ -42,11 +45,24 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 class NamespaceCacheTest {
+    private val registry = SimpleMeterRegistry()
+
     /**
-     * A read that fails on demand, which is what a failover looks like from a follower.
+     * A read that fails on demand, which is what a failover looks like from a follower. And an epoch that cannot be
+     * replaced on demand, as on a primary that takes no writes without its replicas (`min-replicas-to-write`).
      */
     private class FlakyStore(private val delegate: Store) : Store by delegate {
         val failing = MutableStateFlow(false)
+        val refusing = MutableStateFlow(false)
+        val refused = MutableStateFlow(0)
+
+        override suspend fun rotateEpoch(namespace: String, expected: String): Position {
+            if (refusing.value) {
+                refused.value += 1
+                throw StoreUnavailableException("Redis: NOREPLICAS Not enough good replicas to write.")
+            }
+            return delegate.rotateEpoch(namespace, expected)
+        }
 
         override fun changes(namespace: String, from: Position): Flow<ChangeBatch> = merge(
             delegate.changes(namespace, from),
@@ -80,6 +96,57 @@ class NamespaceCacheTest {
             following.cancel()
         }
     }
+
+    /**
+     * A cache at revision 2, whose store went back to 1 and refuses to replace the epoch.
+     */
+    private fun refusedRotation(
+        block: suspend (memory: MemoryStore, store: FlakyStore, cache: NamespaceCache, before: NamespaceView) -> Unit,
+    ) = runBlocking<Unit> {
+        val memory = MemoryStore(keepRevisions = 16)
+        val store = FlakyStore(memory)
+        memory.createNamespace(NAMESPACE)
+        memory.apply(NAMESPACE, listOf(Mutation.Put(config("1"))), "test")
+        memory.apply(NAMESPACE, listOf(Mutation.Put(config("lost"))), "test")
+        val cache = NamespaceCache(NAMESPACE, store, WINDOW, metrics = CoSkyMetrics(registry))
+        withTimeout(10.seconds) {
+            val following = launch { cache.run() }
+            val before = cache.views.first { it != null && it.revision == 2L }!!
+            store.refusing.value = true
+            store.failing.value = true
+            delay(100.milliseconds)
+            memory.loseWritesAfter(NAMESPACE, 1)
+            store.refused.first { it > 0 }
+
+            block(memory, store, cache, before)
+            following.cancel()
+        }
+    }
+
+    @Test
+    fun `the view stays while the epoch of a lost timeline cannot be replaced`() =
+        refusedRotation { _, store, cache, before ->
+            store.refused.first { it > 1 }
+            cache.views.value.assert().isSameAs(before)
+
+            store.refusing.value = false
+            val after = cache.views.first { it != null && it.revision == 1L }!!
+            after.epoch.assert().isNotEqualTo(before.epoch)
+            // One loss of writes, however often it took to replace the epoch.
+            registry.get("cosky_revision_regression_total").counter().count().assert().isEqualTo(1.0)
+        }
+
+    @Test
+    fun `a lost timeline is not forgotten once the revision has grown back`() =
+        refusedRotation { memory, store, cache, before ->
+            memory.apply(NAMESPACE, listOf(Mutation.Put(config("2"))), "test")
+            store.refusing.value = false
+
+            // Under the same epoch a watcher at revision 2 would keep what was lost, and never see this revision 2.
+            val after = cache.views.first { it != null && it !== before }!!
+            after.objects.values.single().config.content.assert().isEqualTo("2")
+            after.epoch.assert().isNotEqualTo(before.epoch)
+        }
 
     /**
      * Reloads, reading an object ahead of where it loads, at the worst moment for anti-entropy: after its scan and

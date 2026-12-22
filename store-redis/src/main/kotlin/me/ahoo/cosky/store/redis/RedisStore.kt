@@ -271,7 +271,8 @@ class RedisStore(
         while (true) {
             val seenHint = hint.value
             // A failover shows up as reads that fail. They must not end this: the position kept here is what finds the
-            // writes it lost (design §6.4).
+            // writes it lost (design §6.4). Nor must an epoch that cannot be replaced yet: the next read finds the fork
+            // again, even once the revision has grown back.
             val reply = try {
                 requireReachableNamespace(namespace)
                 TAIL.run<List<Any?>>(
@@ -279,7 +280,11 @@ class RedisStore(
                     ScriptOutputType.MULTI,
                     listOf(keys.state, keys.epoch, keys.revision, keys.log),
                     listOf(from.epoch.arg(), applied.arg(), appliedMeta.arg(), readSize.arg()),
-                )
+                ).also { read ->
+                    if (read[0].asText() == "DIVERGED") {
+                        throw TimelineDivergedException(replaceForked(namespace, from.epoch))
+                    }
+                }
             } catch (e: StoreUnavailableException) {
                 log.warn("Reading the log of namespace {} failed; trying again: {}", namespace, e.message)
                 delay(tailPollInterval)
@@ -288,7 +293,6 @@ class RedisStore(
             when (reply[0].asText()) {
                 "NOT_ACTIVE" -> return@flow
                 "EPOCH" -> throw TimelineDivergedException(Position(reply[1].asText(), reply[2].asText().toLong()))
-                "DIVERGED" -> throw TimelineDivergedException(rotateEpoch(namespace, from.epoch))
                 "GONE" -> throw RevisionGoneException(reply[1].asText().toLong())
             }
             appliedMeta = reply[2].asText()
@@ -314,6 +318,16 @@ class RedisStore(
                 readSize = TAIL_BATCH_SIZE
             }
         }
+    }
+
+    /**
+     * A primary that takes no writes without its replicas (`min-replicas-to-write`), as one just promoted, refuses this
+     * while it still answers reads.
+     */
+    private suspend fun replaceForked(namespace: String, epoch: String): Position = try {
+        rotateEpoch(namespace, epoch)
+    } catch (e: StoreUnavailableException) {
+        throw StoreUnavailableException("it lost writes, and its epoch cannot be replaced yet: ${e.message}", e)
     }
 
     override suspend fun recentChanges(

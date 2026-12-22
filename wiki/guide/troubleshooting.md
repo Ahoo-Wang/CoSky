@@ -154,6 +154,8 @@ On a Redis Cluster, look at the shard that holds the namespace, and its failover
 
 CoSky replaces the namespace's epoch. Every replica loads the namespace again, every watcher starts over, `cosky_watch_gone_total{reason="epoch"}` rises, and applications register again what is missing. What Redis lost stays lost: [Backup and Restore](./backup.md#when-redis-loses-data) says how to find it.
 
+A primary with `min-replicas-to-write` refuses to have the epoch replaced until a replica is back, as it does every write. `Reading the log of namespace <namespace> failed; trying again: it lost writes, and its epoch cannot be replaced yet` says so. Until then the replicas stay ready and serve what they last knew, which may include the lost writes.
+
 `The system namespace has no state: the store lost its data.`, as an error, means that Redis lost everything. The server sets it up again as on a first start: see [Backup and Restore](./backup.md#when-redis-loses-everything).
 
 `cosky_anti_entropy_drift_total` rising, with `<n> objects of namespace <namespace> differ from the store; replacing the epoch.`, means that a replica's view differed from Redis. It should never happen, and recovers as above. Please [report it](https://github.com/Ahoo-Wang/CoSky/issues/new/choose) with the log.

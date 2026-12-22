@@ -190,8 +190,15 @@ class NamespaceCache(
     private var followed: Position? = null
 
     /**
+     * The epoch that lost writes, until it is replaced. Redis may refuse that for a while, and by the next try the
+     * revision may have grown back, which then no longer tells.
+     */
+    private var forked: String? = null
+
+    /**
      * Null while loading. A watcher waits that out: what ends it is the next view, if its position is no longer valid
-     * there. So a failed read of the store does not make every client List again.
+     * there. So a failed read of the store does not make every client List again. Loading again starts only once the
+     * store has a position to load at: until then the last view stays, which is all there is to serve (design §6.4).
      */
     val views: StateFlow<NamespaceView?>
         get() = state
@@ -300,15 +307,18 @@ class NamespaceCache(
      * @return whether to load again.
      */
     private suspend fun followOnce(): Boolean {
-        state.value = null
         val position = store.position(namespace) ?: return false
-        if (wentBack(position)) {
-            isDiverged = true
+        if (wentBack(position) && forked != position.epoch) {
+            forked = position.epoch
             metrics.revisionRegression()
             log.error("Namespace {} went back from {} to {}; replacing the epoch.", namespace, followed, position)
+        }
+        if (forked == position.epoch) {
             store.rotateEpoch(namespace, position.epoch)
+            isDiverged = true
             return true
         }
+        state.value = null
         state.value = load(position)
         failing.value = false
         isDiverged = false

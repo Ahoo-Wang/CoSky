@@ -46,7 +46,7 @@ cosky:
   token-file: /etc/cosky/token       # or token: ${COSKY_TOKEN}
 ```
 
-- **Keep `cosky.*` in the file that imports.** An import connects with what is known of `cosky.*` when its file is read. Settings in `application-prod.yaml` do not reach an import in `application.yaml`, so put them in the same file or in the environment (`COSKY_ENDPOINTS`, `COSKY_NAMESPACE`, …).
+- **Keep `cosky.*` in the document that imports.** An import connects with what is known of `cosky.*` when its document is read, before Spring knows the active profiles. Settings in `application-prod.yaml` do not reach an import in `application.yaml`, and an application whose profile document changes `cosky.namespace` or `cosky.endpoints` after a shared import loaded does not start. Put the import into each profile's document beside its settings, or set them in the environment (`COSKY_ENDPOINTS`, `COSKY_NAMESPACE`, …).
 - **`optional:` or not.** Without it, the start fails when the Config cannot be loaded, which is right for a Config the service cannot run without. With it, the application starts without the Config and picks it up once it exists.
 - **Several Configs:** `"optional:cosky:order-service.yaml,cosky:shared/datasource.yaml"`. YAML and JSON Configs become properties; a TEXT Config becomes one property named after it.
 - **Service names** are DNS-style: lowercase letters, digits, `-` and `.`, up to 63 characters. `OrderService` is refused.

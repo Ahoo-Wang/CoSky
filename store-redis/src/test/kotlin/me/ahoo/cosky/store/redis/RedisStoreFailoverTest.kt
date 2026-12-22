@@ -237,6 +237,41 @@ class RedisStoreFailoverTest {
     }
 
     /**
+     * With `min-replicas-to-write`, a replica just promoted has none of its own: it refuses to have the epoch replaced,
+     * as it does any write, and goes on answering reads.
+     */
+    @Test
+    fun `a fork is not forgotten while the new primary takes no writes`() = runBlocking<Unit> {
+        withTimeout(TIMEOUT) {
+            val start = store.createNamespace(NAMESPACE)
+            put("kept")
+            val caughtUp = CompletableDeferred<Unit>()
+            val follower = async { runCatching { follow(start, caughtUp, 2) }.exceptionOrNull() }
+            requireReplicas(1)
+            failOverLosing {
+                put("lost")
+                caughtUp.await()
+            }
+            while (runCatching { put("refused") }.exceptionOrNull()?.message?.contains("NOREPLICAS") != true) {
+                delay(SETTLE)
+            }
+            // Many reads of the follower later.
+            delay(1.seconds)
+            follower.isActive.assert().isTrue()
+
+            requireReplicas(0)
+            put("written once it may, as revision 2 again")
+            val failure = follower.await() as TimelineDivergedException
+            failure.current.epoch.assert().isNotEqualTo(start.epoch)
+        }
+    }
+
+    private fun requireReplicas(count: Int) {
+        val set = replica.execInContainer("redis-cli", "CONFIG", "SET", "min-replicas-to-write", count.toString())
+        check(set.exitCode == 0) { set.stderr }
+    }
+
+    /**
      * A write gets UNAVAILABLE at once while the store cannot reach Redis, rather than waiting out the command timeout
      * for the connection to come back, and goes through once it is.
      */

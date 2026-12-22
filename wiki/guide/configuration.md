@@ -29,7 +29,34 @@ cosky:
 - `cosky:` without `optional:` fails the start when the Config cannot be loaded, including when no server can be reached and no snapshot holds it. When the server refuses, the start fails at once, and the log says why.
 - YAML and JSON are parsed as YAML, and properties as properties. A TEXT Config becomes one property named after the Config.
 - `cosky.config.load-timeout` (5 seconds) limits how long an import waits for the server.
-- An import connects with what is known of `cosky.*` when its file is read, so keep these settings in the same file or in the environment. Spring reads `application.yaml` before `application-prod.yaml`, whose settings do not reach an import in the former.
+- An import connects with what is known of `cosky.*` when its document is read, so keep these settings in the same document or in the environment. See [Settings by profile](#settings-by-profile).
+
+### Settings by profile
+
+Spring loads the imports of a document before it knows the active profiles. Where profiles use different namespaces or servers, give each its own import:
+
+```yaml
+spring:
+  config:
+    activate.on-profile: dev
+    import: "cosky:order-service.yaml"
+cosky:
+  endpoints: cosky.dev:9090
+  namespace: dev
+---
+spring:
+  config:
+    activate.on-profile: prod
+    import: "cosky:order-service.yaml"
+cosky:
+  endpoints: cosky.internal:9090
+  namespace: prod
+```
+
+Or set them in the environment, as `COSKY_ENDPOINTS` and `COSKY_NAMESPACE`, with one import for all profiles.
+
+- **An import in the shared document, `cosky.namespace` or `cosky.endpoints` in that of a profile:** the Config is loaded from the shared place before the profile's is known. The application does not start, and says so, rather than run on the Configs of another environment. Up to 8.0.1 it started with them.
+- **An import in `application.yaml`, the settings in `application-prod.yaml`:** Spring reads the latter afterwards, so they do not reach the import, nor the connection it made, which discovery and registration use as well. The application logs a warning when it starts.
 
 ## Live refresh
 
