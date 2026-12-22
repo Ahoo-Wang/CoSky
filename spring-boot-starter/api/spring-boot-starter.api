@@ -97,6 +97,7 @@ public final class me/ahoo/cosky/spring/config/CoSkyConfigDataLocationResolver :
 	public fun <init> ()V
 	public fun isResolvable (Lorg/springframework/boot/context/config/ConfigDataLocationResolverContext;Lorg/springframework/boot/context/config/ConfigDataLocation;)Z
 	public fun resolve (Lorg/springframework/boot/context/config/ConfigDataLocationResolverContext;Lorg/springframework/boot/context/config/ConfigDataLocation;)Ljava/util/List;
+	public fun resolveProfileSpecific (Lorg/springframework/boot/context/config/ConfigDataLocationResolverContext;Lorg/springframework/boot/context/config/ConfigDataLocation;Lorg/springframework/boot/context/config/Profiles;)Ljava/util/List;
 }
 
 public final class me/ahoo/cosky/spring/config/CoSkyConfigDataResource : org/springframework/boot/context/config/ConfigDataResource {

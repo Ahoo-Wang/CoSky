@@ -21,6 +21,7 @@ import me.ahoo.cosky.api.v1.ConfigFormat
 import me.ahoo.cosky.api.v1.Resource
 import me.ahoo.cosky.spring.CoSkyApplicationClient
 import me.ahoo.cosky.spring.CoSkyProperties
+import me.ahoo.cosky.spring.ConfigPlace
 import org.slf4j.LoggerFactory
 import org.springframework.boot.context.config.ConfigData
 import org.springframework.boot.context.config.ConfigDataLoader
@@ -30,6 +31,7 @@ import org.springframework.boot.context.config.ConfigDataLocationResolver
 import org.springframework.boot.context.config.ConfigDataLocationResolverContext
 import org.springframework.boot.context.config.ConfigDataResource
 import org.springframework.boot.context.config.ConfigDataResourceNotFoundException
+import org.springframework.boot.context.config.Profiles
 import org.springframework.boot.context.properties.bind.Bindable
 import org.springframework.boot.env.PropertiesPropertySourceLoader
 import org.springframework.boot.env.YamlPropertySourceLoader
@@ -72,11 +74,37 @@ class CoSkyConfigDataLocationResolver : ConfigDataLocationResolver<CoSkyConfigDa
         context: ConfigDataLocationResolverContext,
         location: ConfigDataLocation,
     ): List<CoSkyConfigDataResource> {
-        val properties = context.binder.bindOrCreate(CoSkyProperties.PREFIX, Bindable.of(CoSkyProperties::class.java))
         val applicationName = context.binder.bind("spring.application.name", String::class.java).orElse(null)
         val config = location.getNonPrefixedValue(PREFIX)
-        return listOf(CoSkyConfigDataResource(config, properties, applicationName, location.isOptional))
+        return listOf(CoSkyConfigDataResource(config, propertiesOf(context), applicationName, location.isOptional))
     }
+
+    /**
+     * Spring resolves each import again once it knows the active profiles, and a document of one may set another
+     * namespace or server by then. What was loaded before stays, and covers the same Config of the other namespace, so
+     * the application would run on the Configs of another environment without a word: it does not start instead.
+     *
+     * Loading only here, as Spring Cloud Config does, would put a Config above every other import of its document,
+     * whatever their order, and refuse one that sets `spring.profiles.active`: applications rely on both (design §7.7).
+     */
+    override fun resolveProfileSpecific(
+        context: ConfigDataLocationResolverContext,
+        location: ConfigDataLocation,
+        profiles: Profiles,
+    ): List<CoSkyConfigDataResource> {
+        val properties = propertiesOf(context)
+        val config = location.getNonPrefixedValue(PREFIX)
+        val elsewhere = context.bootstrapContext.getOrElse(CoSkyApplicationClient::class.java, null)
+            ?.takeIf { properties.enabled }
+            ?.loadedElsewhere(config, properties)
+        if (elsewhere != null) {
+            throw ConfigLoadedElsewhereException(config, elsewhere, ConfigPlace.of(properties))
+        }
+        return emptyList()
+    }
+
+    private fun propertiesOf(context: ConfigDataLocationResolverContext): CoSkyProperties =
+        context.binder.bindOrCreate(CoSkyProperties.PREFIX, Bindable.of(CoSkyProperties::class.java))
 }
 
 /**

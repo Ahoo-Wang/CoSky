@@ -25,6 +25,7 @@ import me.ahoo.cosky.api.v1.Resource
 import me.ahoo.cosky.api.v1.WatchResponse
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 internal data class WatchKey(val namespace: String, val kind: Kind, val name: String = "", val service: String = "")
 
@@ -56,6 +57,12 @@ internal class WatchState(
     private val refusal = MutableStateFlow<CoSkyException?>(null)
 
     /**
+     * Until when a view known only from a snapshot waits for the server. One moment for all its reads: a balancer reads
+     * it at every call, and each would wait again for as long as no server answers.
+     */
+    private val serverWaitEnds = TimeSource.Monotonic.markNow() + SERVER_WAIT
+
+    /**
      * Whether the view reflects a server, now or as saved in a snapshot. Until then an empty view only means not
      * knowing yet, rather than nothing being there.
      */
@@ -80,11 +87,12 @@ internal class WatchState(
      * A view known only from a snapshot waits a moment for the server to answer: a snapshot that is out of date, or
      * from another server at the same address, would otherwise be read as the truth, such as no instances where there
      * are some. It stops waiting once the stream ends, as when no server answers: the snapshot is what there is then.
+     * And it waits only for the first moment of the watch, after which a server that is there has answered.
      */
     private suspend fun awaitServer() {
         val failures = streamFailures ?: return
         val before = failures.value
-        withTimeoutOrNull(SERVER_WAIT) {
+        withTimeoutOrNull(-serverWaitEnds.elapsedNow()) {
             combine(answered, failures, refusal) { answered, now, refused ->
                 answered || now != before || refused != null
             }.first { it }

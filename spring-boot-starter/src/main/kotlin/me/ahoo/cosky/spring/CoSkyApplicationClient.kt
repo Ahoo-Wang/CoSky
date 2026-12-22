@@ -18,11 +18,14 @@ import me.ahoo.cosky.api.InternalCoSkyApi
 import me.ahoo.cosky.api.v1.Resource
 import me.ahoo.cosky.client.CoSkyClient
 import me.ahoo.cosky.client.ConfigHold
+import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.DisposableBean
 import org.springframework.beans.factory.support.DefaultSingletonBeanRegistry
 import org.springframework.boot.SpringApplicationRunListener
 import org.springframework.boot.bootstrap.BootstrapRegistry.InstanceSupplier
 import org.springframework.boot.bootstrap.ConfigurableBootstrapContext
+import org.springframework.boot.context.properties.bind.Bindable
+import org.springframework.boot.context.properties.bind.Binder
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.env.EnumerablePropertySource
@@ -53,6 +56,9 @@ class CoSkyApplicationClient internal constructor(
      * Named by `spring.application.name` in the server's topology view.
      */
     val client = CoSkyClient(properties.toOptions(applicationName))
+
+    /** The servers [client] follows, whatever `cosky.endpoints` says later. */
+    private val endpoints = properties.endpoints
     private val imports = ConcurrentHashMap<Pair<String, String>, Import>()
 
     /**
@@ -118,6 +124,16 @@ class CoSkyApplicationClient internal constructor(
         if (first) {
             importListeners.forEach { it(namespace, config, seen.orNone(), import.hold.changes) }
         }
+    }
+
+    /**
+     * Where this run of the imports loaded [config] from, if the settings by [now] say another place: a profile, or a
+     * file read after the import, set them too late for it. Null where it loaded nothing, which misleads nobody.
+     */
+    internal fun loadedElsewhere(config: String, now: CoSkyProperties): ConfigPlace? = synchronized(lock) {
+        loaded.filter { key -> key.second == config && imports[key]?.loaded != null }
+            .map { (namespace, _) -> ConfigPlace(namespace, endpoints) }
+            .firstOrNull { it != ConfigPlace.of(now) }
     }
 
     /**
@@ -227,6 +243,39 @@ class CoSkyApplicationClient internal constructor(
         beans.registerSingleton(BEAN_NAME, this)
         (beans as DefaultSingletonBeanRegistry).registerDisposableBean(BEAN_NAME, this)
         handedOver = true
+        warnOfLateSettings(context.environment)
+    }
+
+    /**
+     * A file read after the imports, such as `application-prod.yaml`, reaches neither them nor the client they made,
+     * while everything else goes by it (design §7.7).
+     */
+    private fun warnOfLateSettings(environment: ConfigurableEnvironment) {
+        val now = Binder.get(environment)
+            .bindOrCreate(CoSkyProperties.PREFIX, Bindable.of(CoSkyProperties::class.java))
+        if (!now.enabled) {
+            return
+        }
+        if (now.endpoints.toSet() != endpoints.toSet()) {
+            log.warn(
+                "This application is connected to {}, for its Configs, discovery and registration alike, while " +
+                    "cosky.endpoints is {}: an import connected before that was read. {}",
+                endpoints.joinToString(","),
+                now.endpoints.joinToString(","),
+                LATE_SETTINGS,
+            )
+        }
+        imports.filter { (key, import) -> key.first != now.namespace && import.loaded != null }.keys
+            .forEach { (namespace, config) ->
+                log.warn(
+                    "Config {} was loaded from namespace {}, while cosky.namespace is {}: it was imported before " +
+                        "that was read. {}",
+                    config,
+                    namespace,
+                    now.namespace,
+                    LATE_SETTINGS,
+                )
+            }
     }
 
     /**
@@ -240,6 +289,9 @@ class CoSkyApplicationClient internal constructor(
 
     internal companion object {
         private const val BEAN_NAME = "coSkyApplicationClient"
+        private const val LATE_SETTINGS =
+            "Set cosky.* in the document that holds spring.config.import, or in the environment."
+        private val log = LoggerFactory.getLogger(CoSkyApplicationClient::class.java)
 
         /**
          * The application's client in this bootstrap context, which its first import creates.
@@ -288,6 +340,19 @@ internal class CoSkyClientRunListener : SpringApplicationRunListener {
         if (context?.isActive != true) {
             bootstrap?.getOrElse(CoSkyApplicationClient::class.java, null)?.destroy()
         }
+    }
+}
+
+/**
+ * Where a Config is loaded from.
+ */
+internal data class ConfigPlace(val namespace: String, val endpoints: Set<String>) {
+    constructor(namespace: String, endpoints: List<String>) : this(namespace, endpoints.toSet())
+
+    override fun toString(): String = "namespace $namespace at ${endpoints.joinToString(",")}"
+
+    companion object {
+        fun of(properties: CoSkyProperties) = ConfigPlace(properties.namespace, properties.endpoints)
     }
 }
 

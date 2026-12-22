@@ -154,6 +154,8 @@ token 被拒绝的应用无法启动，它以 `CoSky refused to register service
 
 CoSky 会替换这个 namespace 的 epoch。每个副本重新加载它，每个 watcher 重新开始，`cosky_watch_gone_total{reason="epoch"}` 上升，应用重新注册缺失的内容。Redis 丢失的内容仍然丢失：怎样找出它们，见[备份与恢复](./backup.md#redis-丢失数据时)。
 
+设置了 `min-replicas-to-write` 的主节点在副本恢复之前拒绝一切写入，也包括替换 epoch。日志 `Reading the log of namespace <namespace> failed; trying again: it lost writes, and its epoch cannot be replaced yet` 说明的就是这种情况。在此之前，各副本保持就绪，继续提供最后已知的内容，其中可能包括丢失的写入。
+
 错误日志 `The system namespace has no state: the store lost its data.` 表示 Redis 丢失了全部数据。server 会按首次启动的方式重建，见[备份与恢复](./backup.md#redis-丢失全部数据时)。
 
 `cosky_anti_entropy_drift_total` 上升，并伴有 `<n> objects of namespace <namespace> differ from the store; replacing the epoch.`，表示某个副本的视图与 Redis 不一致。这本不该发生，恢复方式同上。请带上日志[报告给我们](https://github.com/Ahoo-Wang/CoSky/issues/new/choose)。
