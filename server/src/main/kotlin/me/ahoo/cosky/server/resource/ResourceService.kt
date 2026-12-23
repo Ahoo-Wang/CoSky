@@ -159,7 +159,7 @@ class ResourceService(
         // A Role or RoleBinding gives no more than its writer holds (design §7.8).
         Grant.of(request.resource)?.let { authorizer.requireHeld(principal, it) }
         repeat(JUDGE_ATTEMPTS) {
-            val write = withStoredTokens(withContentHash(namespaces.guard(request)))
+            val write = withStoredLabels(withStoredTokens(withContentHash(namespaces.guard(request))))
             val mutation = Mutation.Put(write.resource, write.expectedRevision)
             val applied = apply(key, mutation, write.expectedRevision, principal.id)
             writtenOrNull(key, applied, write.expectedRevision)?.let { return it }
@@ -241,10 +241,19 @@ class ResourceService(
     }
 
     /**
-     * Writes one entry of an archive, which holds nothing but the content: what else a Config has already stays. It is
-     * read as of the store's latest write and kept by compare-and-set, so that neither a replica that is behind nor a
-     * write meanwhile has its labels or format undone.
+     * Refuses a write that the caller may not make whatever its body says, before that is read: reading it takes many
+     * times its size in memory, which a caller without any permission must not get.
+     *
+     * @param key its name may be left out, for a write of several objects.
      */
+    fun requireWritable(key: ResourceKey, caller: Caller) = audit.refusing(caller, Verb.VERB_PUT, key) {
+        val permission = permissionOf(caller.principal, Verb.VERB_PUT, key.kind, key.namespace)
+        // An Instance is authorized by its service, which only the body tells.
+        if (key.kind != Kind.KIND_INSTANCE && key.name.isNotEmpty()) {
+            requireAllowed(permission, key.name)
+        }
+    }
+
     /**
      * Refuses what importing Config [name] would be refused for whatever the store holds: its name, and who may write
      * it. An archive is checked this way before any of it is written, so that one refused for it leaves nothing behind.
@@ -253,9 +262,14 @@ class ResourceService(
         val key = ResourceKey.newBuilder().setNamespace(namespace).setKind(Kind.KIND_CONFIG).setName(name).build()
         // As the Put of the entry would name them.
         requireValid(validator.validate(key).under("resource.meta"))
-        requireAllowed(permissionOf(caller.principal, Verb.VERB_PUT, Kind.KIND_CONFIG, namespace), name)
+        requireWritable(key, caller)
     }
 
+    /**
+     * Writes one entry of an archive, which holds nothing but the content: what else a Config has already stays. It is
+     * read as of the store's latest write and kept by compare-and-set, so that neither a replica that is behind nor a
+     * write meanwhile has its labels or format undone.
+     */
     suspend fun importConfig(namespace: String, name: String, content: String, caller: Caller): PutResponse {
         val key = ResourceKey.newBuilder().setNamespace(namespace).setKind(Kind.KIND_CONFIG).setName(name).build()
         val existing = latestViewOf(namespace).objects[key]
@@ -430,6 +444,28 @@ class ResourceService(
                 },
             )
             .build()
+    }
+
+    /**
+     * Whether an account or a binding is a namespace's own is the server's to state (design D45). Only a write to one
+     * that is has to be kept to what was read: the labels of any other are taken off, whatever it is by then.
+     */
+    private suspend fun withStoredLabels(request: PutRequest): PutRequest {
+        val resource = request.resource
+        if (!resource.hasServiceAccount() && !resource.hasRoleBinding()) {
+            return request
+        }
+        // One that must not exist has none to keep, and need not wait for this replica to see it gone.
+        val stored = if (request.expectedRevision == Mutation.MUST_NOT_EXIST) {
+            null
+        } else {
+            latestViewOf(resource.key.namespace).objects[resource.key]?.takeIf { NamespaceAccounts.isManaged(it) }
+        }
+        val kept = request.toBuilder().setResource(NamespaceAccounts.withStoredLabels(resource, stored))
+        if (stored != null && request.expectedRevision == Mutation.NO_CHECK) {
+            kept.expectedRevision = stored.meta.revision
+        }
+        return kept.build()
     }
 
     private suspend fun viewOf(namespace: String, minRevision: Long): NamespaceView =

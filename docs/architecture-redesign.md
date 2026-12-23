@@ -506,6 +506,9 @@ Watch 的 SSE 流只承载一个 watch,权限变化时发出 `position_gone` 或
 
 **请求体大小**:普通请求体最多读 12 MiB,即最大资源(序列化 2 MiB,§4.6)在 JSON 中的上限:字符串的每个字节最多写成 6 个(`\u001f`,或为 HTML 转义的 `\u003c`);导入的 zip 最多 64 MiB。
 `Content-Length` 超限时不读请求体,没有长度时读到上限即停止,都返回 400 `INVALID_ARGUMENT`(请求体承载的字段,`TOO_LONG`),与资源本身超过 `max-message-bytes` 时相同。
+只限制字节数不够:JSON 的一个值最少只占两个字节,在内存中却要几十倍。所以普通请求体最多 200,000 个 JSON 记号(每个名称、每个值、对象和数组的两端各算一个),边读边数,超过即返回 `TOO_MANY`。
+写操作(Put、rollback、导入、创建 token)先按路径中的 kind、namespace 和名称鉴权,再读请求体:没有权限的调用者得到 403,不会让 server 为它解析任何内容;Instance 按服务授权,服务只在请求体中,所以此时只检查有没有写权限。
+导入的 zip 中,目录条目必须为空,否则返回 400:跳过它要先把它解压完。校验最多记录 1,000 项违规,错误中本来也只列出前几 KiB。
 
 REST 请求严格解析,以下情况返回 400 `INVALID_ARGUMENT`(带违规字段)而不是悄悄接受:请求体中有消息没有的成员(否则拼错的 `lables` 会在 Put 时清空标签);
 请求体的 `meta.namespace` / `meta.name` 不为空且与路径不同;`If-None-Match` 不是 `*`;`If-Match` 与 `If-None-Match` 同时出现。
@@ -834,6 +837,7 @@ client                         server                         Redis
 - **Namespace 默认账号(D45)**:`cosky.auth.namespace-accounts`(默认 `true`)开启时,每个 namespace 都有一个同名 ServiceAccount 和同名 RoleBinding(内置 `client`,`namespaces` 只含这个 namespace),同一个环境的应用共用它的 token 即可接入。
   - 两者带标签 `cosky.namespace`(namespace 名)和 `cosky.generation`(Namespace 对象的 `create_revision`)。带这两个标签的 RoleBinding 只在同名 Namespace 对象存在、且其 `create_revision` 等于 `generation` 时生效:删除后重建的 namespace 是新的一代,旧 token 不能访问它,也不依赖清理及时。
   - 创建 Namespace 对象后立即写入两者(`MUST_NOT_EXIST`);reconciler 补建缺失的、替换代际不符的,并删除 Namespace 对象已不存在的,所以升级前已有的 namespace 也会有。删除 namespace 时一并删除。
+  - ServiceAccount 和 RoleBinding 上的这两个标签由 server 维护,与 token 一样:Put 保留已有的值,忽略请求中的。否则能写 ServiceAccount 的账号可以把自己持有 token 的账号冒充为默认账号,由 server 给它绑定权限(D46)。
   - 已有同名但没有这两个标签的 ServiceAccount 或 RoleBinding 时,server 不动它们,记 WARN,这个 namespace 没有默认账号。`_system` 没有默认账号。
   - token 与其他 ServiceAccount 一样由 token 端点创建、轮换和吊销(§7.8)。关闭开关后不再创建和清理,已有的照常生效,需要时手工删除。
   - Bootstrap 判断"是否已有 RoleBinding"时不计带这两个标签的绑定,否则 `default` 的默认绑定会让管理员永远建不出来。
@@ -1105,7 +1109,7 @@ cosky:
 - **不能越权授予(D46)**:参照 Kubernetes RBAC 的 escalate / bind 规则,只能授予自己已持有的权限。
   - 写 Role(Put):调用者必须已经持有新 Role 的每条规则,在规则列出的每个 namespace 中。`*` 表示所有 namespace,包括以后创建的,只有调用者在 `*` 上持有才算;规则的 `names` 必须被调用者在同一 verb、kind、namespace 上的权限覆盖(以 `*` 结尾的前缀覆盖它下面的名称和更长的前缀),为空时要求调用者也不受名称限制。修改调用者自己绑定的 Role 同样按新规则判断。
   - 写 RoleBinding:调用者必须持有所绑角色在绑定 namespace 中授予的全部规则,即每条规则与绑定 namespace 的交集(D24)。内置角色同样按其规则判断;`service` 按每个主体展开,USER / SERVICE_ACCOUNT 主体只写同名服务的 Instance,GROUP 主体的成员名事先不知道,按不限名称计。所绑 Role 不存在时按 `admin` 计:以后创建的 Role 会通过这个绑定生效,只有在绑定 namespace 中持有全部权限才能预先绑定。
-  - 为 ServiceAccount 创建 token:调用者必须持有该账号绑定的全部规则(在各自生效的 namespace 中)。token 就是这个账号。
+  - 为 ServiceAccount 创建 token:调用者必须持有该账号绑定的全部规则(在各自生效的 namespace 中)。token 就是这个账号。namespace 的默认账号(D45)始终按在该 namespace 绑定 `client` 计,不论它的绑定此刻是什么:绑定被删除或替换后 server 会恢复它,这期间创建的 token 随即获得同样的权限。
   - 全局 kind 只存在于 `_system`,Config 和 Instance 只存在于业务 namespace:规则在其他 namespace 上不授予任何东西,不参与比较;全局 kind 的 `*` 按 `_system` 比较。
   - 判断读取 `_system` 在存储最新写入时的访问模型(副本先追上,与 token 端点相同),还没看到权限被收回的副本不能被用来越权。不满足时返回 `PERMISSION_DENIED`,消息说明缺少哪一项(verb、kind、namespace 和名称)。
   - admin 持有全部,不受影响;关闭鉴权时不检查;server 自己写入的 namespace 默认账号与 bootstrap 管理员直接写存储(actor `system`),不经过这项检查。删除 Role 或 RoleBinding 只会收回权限,不检查。

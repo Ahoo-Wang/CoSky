@@ -46,6 +46,13 @@ internal class AccessModel(objects: Collection<Resource>) {
      */
     private val bindings = objects.filter { it.hasRoleBinding() && isCurrent(it) }.map { it.roleBinding }
 
+    /** The accounts the server made for a namespace that exists, each named like it. */
+    private val namespaceAccounts: Set<String> = objects
+        .filter { it.hasServiceAccount() && NamespaceAccounts.isManaged(it) }
+        .map { it.meta.name to NamespaceAccounts.namespaceOf(it) }
+        .filter { (name, namespace) -> name == namespace && name in generations }
+        .mapTo(mutableSetOf()) { (name, _) -> name }
+
     private val rulesByPrincipal = ConcurrentHashMap<Principal, List<EffectiveRule>>()
 
     /**
@@ -109,12 +116,23 @@ internal class AccessModel(objects: Collection<Resource>) {
 
         is Grant.OfAccount -> {
             val account = Principal(Subject.Type.TYPE_SERVICE_ACCOUNT, grant.account)
-            unheld(principal, rulesOf(account))?.let {
+            unheld(principal, rulesOf(account) + restoredRulesOf(grant.account))?.let {
                 "${principal.id} may not create a token of ${account.id}, which may $it: " +
                     "${principal.id} does not hold that itself."
             }
         }
     }
+
+    /**
+     * What a namespace's own account holds whatever its binding says now (design D45): the server puts back a binding
+     * that was deleted or replaced, and a token made meanwhile would hold what that grants.
+     */
+    private fun restoredRulesOf(account: String): List<Rule> =
+        if (account in namespaceAccounts) {
+            BUILT_IN_ROLES.getValue(CLIENT_ROLE).map { EffectiveRule(it, setOf(account)).toRule() }
+        } else {
+            emptyList()
+        }
 
     /**
      * A role that does not exist yet grants whatever it will hold, which a binding limits to its namespaces alone: so
@@ -144,20 +162,32 @@ internal class AccessModel(objects: Collection<Resource>) {
     /**
      * The first of what [rules] grant that [principal] does not hold; null if it holds all of it.
      */
-    private fun unheld(principal: Principal, rules: List<Rule>): Access? = rules.asSequence()
-        .flatMap(::accessesOf)
-        .firstNotNullOfOrNull { access ->
-            val permission = permission(principal, access.verb, access.kind, access.namespace)
-            when {
-                access.names.isEmpty() -> access.takeIf { permission != Permission.All }
-                else -> access.names.filterNot(permission::allows).takeIf { it.isNotEmpty() }
-                    ?.let { access.copy(names = it) }
+    private fun unheld(principal: Principal, rules: List<Rule>): Access? =
+        rules.asSequence().flatMap { unheldOf(principal, it) }.firstOrNull()
+
+    /**
+     * Whoever writes a rule says how often it names a kind or a verb, and how many namespaces: each counts once, and
+     * what [principal] holds in every namespace is not compared namespace by namespace.
+     */
+    private fun unheldOf(principal: Principal, rule: Rule): Sequence<Access> =
+        rule.kindsList.toSet().asSequence().flatMap { kind ->
+            val verbs = rule.verbsList.toSet()
+                .filter { verb -> unheld(principal, Access(verb, kind, Permission.WILDCARD, rule.namesList)) != null }
+            val scopes = if (verbs.isEmpty()) emptySequence() else scopesOf(kind, rule.namespacesList)
+            scopes.flatMap { namespace ->
+                verbs.mapNotNull { verb -> unheld(principal, Access(verb, kind, namespace, rule.namesList)) }
             }
         }
 
-    private fun accessesOf(rule: Rule): Sequence<Access> = rule.kindsList.asSequence().flatMap { kind ->
-        scopesOf(kind, rule.namespacesList).flatMap { namespace ->
-            rule.verbsList.map { verb -> Access(verb, kind, namespace, rule.namesList) }
+    /**
+     * What of [access] the principal does not hold.
+     */
+    private fun unheld(principal: Principal, access: Access): Access? {
+        val permission = permission(principal, access.verb, access.kind, access.namespace)
+        return when {
+            access.names.isEmpty() -> access.takeIf { permission != Permission.All }
+            else -> access.names.filterNot(permission::allows).takeIf { it.isNotEmpty() }
+                ?.let { access.copy(names = it) }
         }
     }
 

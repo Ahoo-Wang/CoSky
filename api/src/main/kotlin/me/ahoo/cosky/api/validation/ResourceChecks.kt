@@ -182,6 +182,10 @@ internal class ResourceChecks(private val checks: FieldChecks, private val limit
     private fun role(field: String, spec: RoleSpec) {
         checks.description(path(field, "description"), spec.description)
         spec.rulesList.forEachIndexed { index, rule ->
+            // An empty rule takes two bytes, so a resource can hold a million of them.
+            if (checks.isFull) {
+                return
+            }
             val ruleField = element(path(field, "rules"), index)
             nonEmpty(path(ruleField, "kinds"), rule.kindsList) { itemField, kind ->
                 checks.requiredEnum(itemField, kind, Kind.KIND_UNSPECIFIED)
@@ -240,7 +244,12 @@ internal class ResourceChecks(private val checks: FieldChecks, private val limit
         if (items.isEmpty()) {
             checks.add(field, ViolationCode.VIOLATION_CODE_REQUIRED, "At least one value is required.")
         }
-        items.forEachIndexed { index, item -> check(element(field, index), item) }
+        items.forEachIndexed { index, item ->
+            if (checks.isFull) {
+                return
+            }
+            check(element(field, index), item)
+        }
     }
 
     private companion object {

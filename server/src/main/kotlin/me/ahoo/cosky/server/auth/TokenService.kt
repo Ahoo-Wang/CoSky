@@ -112,6 +112,12 @@ class TokenService(
     }
 
     /**
+     * Refuses who may not manage the tokens of [account], before the body of the request is read.
+     */
+    fun requireManageable(account: String, caller: Caller) =
+        audit.refusing(caller, Verb.VERB_PUT, accountKey(account)) { requirePermission(account, caller) }
+
+    /**
      * @param revision of the account after the change: the one it wrote, or the one the account has when there was
      * nothing to change.
      */

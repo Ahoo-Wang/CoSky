@@ -119,7 +119,7 @@ curl -o configs.zip localhost:8080/v1/namespaces/prod/configs:export
 curl -X POST localhost:8080/v1/namespaces/staging/configs:import --data-binary @configs.zip
 ```
 
-导入会覆盖同名 Config，一次最多 10,000 个条目。
+导入会覆盖同名 Config，一次最多 10,000 个条目。压缩包中的目录会被跳过，并且必须为空。
 
 ## 保管机密
 

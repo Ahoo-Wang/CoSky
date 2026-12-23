@@ -175,6 +175,20 @@ class NamespaceAccounts(
 
         fun generationOf(resource: Resource): Long? = resource.meta.labelsMap[GENERATION_LABEL]?.toLongOrNull()
 
+        /**
+         * [resource], an account or a binding, with the labels of a namespace's own as [stored] has them, if any: they
+         * are the server's to state, whatever a write says. Anyone who may write an account could otherwise pass one
+         * they hold a token of off as the server's, which then binds it (design D45, D46).
+         */
+        fun withStoredLabels(resource: Resource, stored: Resource?): Resource = resource.toBuilder()
+            .apply {
+                listOf(NAMESPACE_LABEL, GENERATION_LABEL).forEach { label ->
+                    val value = stored?.meta?.labelsMap?.get(label)
+                    if (value == null) metaBuilder.removeLabels(label) else metaBuilder.putLabels(label, value)
+                }
+            }
+            .build()
+
         private fun accountKey(name: String) = keyOf(Kind.KIND_SERVICE_ACCOUNT, name)
 
         private fun bindingKey(name: String) = keyOf(Kind.KIND_ROLE_BINDING, name)

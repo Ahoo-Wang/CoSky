@@ -98,7 +98,7 @@ curl -X POST localhost:8080/v1/serviceaccounts/prod/tokens \
 It answers the token, once. Give it to the applications as `cosky.token` (`COSKY_TOKEN`). An application without a token, or with one its roles do not allow, stops at start and says which.
 
 - **For this namespace only, and this one only.** Deleted and created again, a namespace is new, and so is its account, without tokens: the old token reaches nothing.
-- **Yours stays yours.** A ServiceAccount or RoleBinding of that name you made yourself is left alone, and that namespace then has no account of its own.
+- **Yours stays yours.** A ServiceAccount or RoleBinding of that name you made yourself is left alone, and that namespace then has no account of its own. The server marks its own with the labels `cosky.namespace` and `cosky.generation`, which a write to a ServiceAccount or RoleBinding neither sets nor removes.
 - **Off:** `cosky.auth.namespace-accounts: false`. The accounts made already stay until you delete them.
 
 To tell applications apart, to revoke one alone or to see in the audit log who did what, give an application a ServiceAccount named like its service, bound to `service`: it registers that service and no other, and reads like `client`.
@@ -144,7 +144,7 @@ Your own roles look like this:
 - A call is allowed when any rule of any bound role matches it. A rule applies only where its own namespaces and the binding's overlap.
 - `names` left empty matches everything. Otherwise it holds exact values, or prefixes ending in `*`, matched against the Config name, the Instance's **service**, or the object name.
 - Global kinds (Namespace, ServiceAccount, Role, RoleBinding) live in the namespace `_system`.
-- Nobody gives more than they hold. Writing a Role takes holding each of its rules in every namespace the rule names, `*` only by holding it in `*`. Writing a RoleBinding takes holding what its role grants in the binding's namespaces: for `service`, the Instances of each subject's own service, or of any service for a group, and for a role that does not exist yet, everything there. Creating a token for a ServiceAccount takes holding everything that account may do. Otherwise the server answers `PERMISSION_DENIED`, saying what you do not hold. An admin holds everything, so this never stops one.
+- Nobody gives more than they hold. Writing a Role takes holding each of its rules in every namespace the rule names, `*` only by holding it in `*`. Writing a RoleBinding takes holding what its role grants in the binding's namespaces: for `service`, the Instances of each subject's own service, or of any service for a group, and for a role that does not exist yet, everything there. Creating a token for a ServiceAccount takes holding everything that account may do; for the account a namespace comes with, that is `client` in the namespace, whatever its binding says at the time, since the server puts the binding back. Otherwise the server answers `PERMISSION_DENIED`, saying what you do not hold. An admin holds everything, so this never stops one.
 - Writing Roles, RoleBindings and ServiceAccounts still lets someone take access away from others, and give anyone what they hold themselves: grant it to those who manage access.
 - `GET` includes lists, and only what the rule allows shows up in them.
 - A lease belongs to whoever took it, so one account cannot attach its instances to another's lease.

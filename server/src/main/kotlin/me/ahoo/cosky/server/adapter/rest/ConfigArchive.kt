@@ -60,7 +60,7 @@ internal object ConfigArchive {
         return ZipInputStream(ByteArrayInputStream(archive)).use { zip ->
             block(
                 generateSequence { decoding { zip.nextEntry } }
-                    .filterNot { it.isDirectory }
+                    .filterNot { isDirectory(zip, it) }
                     .mapIndexed { index, entry -> readEntry(zip, entry, index, maxEntryBytes) },
             )
         }
@@ -98,6 +98,16 @@ internal object ConfigArchive {
         throw ProtoJson.invalidBody("This is not a zip archive: ${e.message}")
     } catch (@Suppress("SwallowedException") e: EOFException) {
         throw ProtoJson.invalidBody("This zip archive was cut short.")
+    }
+
+    /**
+     * A directory holds nothing. One that does would be unpacked to its end only to get past it, however much that is.
+     */
+    fun isDirectory(zip: ZipInputStream, entry: ZipEntry): Boolean {
+        if (entry.isDirectory && decoding { zip.read() } != -1) {
+            throw ProtoJson.invalidBody("${entry.name} is a directory, and holds something.")
+        }
+        return entry.isDirectory
     }
 
     fun readEntry(zip: ZipInputStream, entry: ZipEntry, index: Int, maxEntryBytes: Int): Pair<String, String> {
