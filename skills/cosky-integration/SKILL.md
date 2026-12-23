@@ -135,3 +135,7 @@ Do not call it done until these hold, or until you have told the user which you 
 ## What to hand back
 
 The changed build file and configuration, how the token reaches the application (which account, which Secret, who creates it), and what you verified and what you could not.
+
+## When this skill is wrong
+
+Where this skill disagrees with the source of the version in use, follow the source and say so. If the application is on CoSky 8.x and the plugin `ahoo-cosky-skills` is up to date, offer to report it for the user: an issue titled `[Skill] cosky-integration: <the sentence, shortened>` at https://github.com/Ahoo-Wang/CoSky/issues/new?template=skill.yml, with what is right, what shows it and the version, and nothing of their application. File it only when they agree.

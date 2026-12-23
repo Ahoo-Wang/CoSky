@@ -1,0 +1,26 @@
+name: A skill is wrong
+description: A skill of the plugin ahoo-cosky-skills says something wrong, or was not loaded.
+title: "[Skill] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For whoever has the skills installed. Update the plugin first: it may be right by now.
+        Title: the name of the skill, then the sentence that is wrong, shortened, or "not loaded".
+        Remove credentials, tokens, customer data and other sensitive information before posting.
+  - type: textarea
+    id: wrong
+    attributes:
+      label: What it says, and what is right
+      description: "For a skill that was not loaded: the words of the request, and the skill you expected."
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: How you know
+      description: >-
+        The source, the test or the page of the CoSky version you use, and that version.
+        For a skill that was not loaded: the agent you use, and the version of the plugin.
+    validations:
+      required: true
