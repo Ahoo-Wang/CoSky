@@ -7,6 +7,7 @@ Thanks for helping improve CoSky. This guide describes how changes flow from an 
 - Search the [existing issues](https://github.com/Ahoo-Wang/CoSky/issues) first.
 - Open a new issue with the **Bug report** or **Feature request** template. A bug report needs the CoSky, Redis and
   Java versions, the steps to reproduce, and the expected and actual behavior.
+- When an installed agent skill says something wrong or was not loaded, use the **A skill is wrong** template.
 - Security vulnerabilities must not be reported in public issues: follow [SECURITY.md](SECURITY.md).
 
 Issues are triaged with labels: a type (`bug`, `enhancement`, `question`, …) and, once understood, the affected area

@@ -99,3 +99,7 @@ Order it so that no call crosses generations:
 - A cutover order with its rollback.
 
 Say plainly which steps were rehearsed and which only planned.
+
+## When this skill is wrong
+
+Where this skill disagrees with the source of the version a sentence is about, follow the source and say so. A warning here stands although the source allows what it warns of. If the plugin `ahoo-cosky-skills` is up to date, offer to report it for the user: an issue titled `[Skill] cosky-migration: <the sentence, shortened>` at https://github.com/Ahoo-Wang/CoSky/issues/new?template=skill.yml, with what is right, what shows it and the version, and nothing of their application. File it only when they agree.
