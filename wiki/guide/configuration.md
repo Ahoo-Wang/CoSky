@@ -119,7 +119,7 @@ curl -o configs.zip localhost:8080/v1/namespaces/prod/configs:export
 curl -X POST localhost:8080/v1/namespaces/staging/configs:import --data-binary @configs.zip
 ```
 
-An import overwrites Configs of the same name, and holds at most 10,000 entries.
+An import overwrites Configs of the same name, and holds at most 10,000 entries. A directory in the archive is skipped, and must be empty.
 
 ## Keeping secrets
 

@@ -17,6 +17,9 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParseException
 import com.google.gson.JsonParser
+import com.google.gson.Strictness
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
 import com.google.protobuf.Descriptors.Descriptor
 import com.google.protobuf.Descriptors.FieldDescriptor
 import com.google.protobuf.InvalidProtocolBufferException
@@ -25,6 +28,8 @@ import com.google.protobuf.util.JsonFormat
 import me.ahoo.cosky.api.error.CoSkyException
 import me.ahoo.cosky.api.v1.ViolationCode
 import me.ahoo.cosky.api.validation.Violation
+import java.io.IOException
+import java.io.StringReader
 
 /**
  * The proto3 JSON mapping of the REST API (design §4.5). Bodies are read strictly: a member the message does not have
@@ -73,9 +78,40 @@ internal object ProtoJson {
             ?: throw invalid(field, "The body must be a JSON object.")
 
     private fun treeOf(json: String, field: String): JsonElement = try {
+        requireFewValues(json, field)
         JsonParser.parseString(json)
     } catch (@Suppress("SwallowedException") e: JsonParseException) {
         throw invalid(field, e.message.orEmpty())
+    }
+
+    /**
+     * Each value takes many times in memory what it takes in the body, where two bytes can make one: a body within its
+     * limit could hold more than the heap does. Counted while reading, so that none is held; what is not JSON is left
+     * to the parser, which gets no further.
+     */
+    private fun requireFewValues(json: String, field: String) {
+        val reader = JsonReader(StringReader(json)).apply { strictness = Strictness.LENIENT }
+        var values = 0
+        try {
+            while (true) {
+                when (reader.peek()) {
+                    JsonToken.BEGIN_OBJECT -> reader.beginObject()
+                    JsonToken.END_OBJECT -> reader.endObject()
+                    JsonToken.BEGIN_ARRAY -> reader.beginArray()
+                    JsonToken.END_ARRAY -> reader.endArray()
+                    JsonToken.END_DOCUMENT -> return
+                    else -> reader.skipValue()
+                }
+                values += 1
+                if (values > MAX_TOKENS) {
+                    throw CoSkyException.invalidArgument(
+                        listOf(Violation(field, ViolationCode.VIOLATION_CODE_TOO_MANY, TOO_MANY_VALUES)),
+                    )
+                }
+            }
+        } catch (@Suppress("SwallowedException") e: IOException) {
+            return
+        }
     }
 
     /**
@@ -99,6 +135,10 @@ internal object ProtoJson {
     )
 
     private val NOT_ALLOWED = ViolationCode.VIOLATION_CODE_NOT_ALLOWED
+
+    /** Names, values, and both ends of each object and array. The largest object anyone writes takes thousands. */
+    private const val MAX_TOKENS = 200_000
+    private const val TOO_MANY_VALUES = "The body holds more values than any object takes."
     private const val NO_SUCH_FIELD = "There is no such field."
     private const val WELL_KNOWN = "google.protobuf"
 

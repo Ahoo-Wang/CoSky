@@ -45,6 +45,18 @@ class AuditLogger(private val clock: Clock = Clock.systemUTC()) {
     }
 
     /**
+     * Records that a write is refused before it is made: [check] throws for one the caller may not make.
+     */
+    fun refusing(caller: Caller, verb: Verb, key: ResourceKey, check: () -> Unit) {
+        try {
+            check()
+        } catch (e: CoSkyException) {
+            record(caller, verb, key, null, resultOf(e))
+            throw e
+        }
+    }
+
+    /**
      * The gRPC code the caller gets for [failure].
      */
     @PublishedApi
@@ -57,7 +69,8 @@ class AuditLogger(private val clock: Clock = Clock.systemUTC()) {
 
     @PublishedApi
     internal fun record(caller: Caller, verb: Verb, key: ResourceKey, revision: Long?, result: String) {
-        record(caller.principal.id, verb, key.kind, key.namespace, key.name, revision, result, caller.remote)
+        val name = key.name.ifEmpty { null }
+        record(caller.principal.id, verb, key.kind, key.namespace, name, revision, result, caller.remote)
     }
 
     /**

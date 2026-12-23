@@ -13,6 +13,10 @@
 
 package me.ahoo.cosky.server.adapter.rest
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
@@ -49,6 +53,7 @@ import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
 import org.springframework.http.MediaType
 import org.springframework.test.web.reactive.server.WebTestClient
 import java.io.ByteArrayInputStream
@@ -57,6 +62,7 @@ import java.net.URI
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import kotlin.time.Duration.Companion.seconds
 
 class RestRoutesTest {
     private val store = MemoryStore()
@@ -212,6 +218,17 @@ class RestRoutesTest {
         ).routes()
         client.putConfig("a").expectStatus().isOk
         get(WebTestClient.bindToRouterFunction(short).build(), "a", 99).expectStatus().isEqualTo(504)
+    }
+
+    @Test
+    fun `a body of more values than any object needs is refused before they are held in memory`() {
+        val rules = "{},".repeat(VALUES)
+        client().put().uri("/v1/roles/x").contentType(MediaType.APPLICATION_JSON)
+            .bodyValue("""{"role":{"rules":[$rules{}]}}""").exchange()
+            .violations().assert().containsExactly("resource" to "VIOLATION_CODE_TOO_MANY")
+        // One long text is one value.
+        client().putConfig("long", """{"config":{"format":"CONFIG_FORMAT_TEXT","content":"$rules"}}""")
+            .expectStatus().isOk
     }
 
     private fun WebTestClient.rollback(name: String, toRevision: Long) = post()
@@ -387,6 +404,25 @@ class RestRoutesTest {
     @Test
     fun `an empty archive imports nothing`() {
         client().import(archiveOf()).expectStatus().isOk.json().getAsJsonArray("items").size().assert().isEqualTo(0)
+    }
+
+    @Test
+    fun `a directory in an archive is skipped, and one that holds something is refused unread`() {
+        val client = client()
+        val bomb = ByteArrayOutputStream().also { bytes ->
+            ZipOutputStream(bytes).use { zip ->
+                zip.putNextEntry(ZipEntry("shared/"))
+                repeat(DIRECTORY_MIB) { zip.write(ByteArray(1024 * 1024)) }
+                zip.closeEntry()
+            }
+        }.toByteArray()
+
+        client.import(archiveOf("shared/" to ByteArray(0), "shared/a" to "a".encodeToByteArray()))
+            .expectStatus().isOk.json().getAsJsonArray("items").size().assert().isEqualTo(1)
+        val started = System.nanoTime()
+        client.import(bomb).violations().assert().hasSize(1)
+        // Unpacking it all, only to throw it away, takes seconds.
+        ((System.nanoTime() - started) / 1_000_000).assert().isLessThan(1_000)
     }
 
     @Test
@@ -585,6 +621,56 @@ class RestRoutesTest {
         client.get().uri("/v1/me").header("Authorization", bearer(token)).exchange().expectStatus().isUnauthorized
     }
 
+    /** Signs in, and may do nothing. */
+    private suspend fun nobody(): String {
+        val token = Tokens.generate()
+        val nobody = resource {
+            meta = objectMeta {
+                namespace = NamingRules.SYSTEM_NAMESPACE
+                name = "nobody"
+            }
+            serviceAccount = serviceAccountSpec {
+                tokens += TokenRef.newBuilder().setId(token.id).setSha256(Tokens.sha256Hex(token.secret)).build()
+            }
+        }
+        store.apply(NamingRules.SYSTEM_NAMESPACE, listOf(Mutation.Put(nobody)), "test")
+        caches.latestViewAt(NamingRules.SYSTEM_NAMESPACE, 3.seconds)
+        return bearer(token.plaintext)
+    }
+
+    @Test
+    fun `who may not write is told so before the body is read, and the audit log says who`() = runBlocking<Unit> {
+        bootstrapAdmin()
+        val nobody = nobody()
+        val client = client(authenticated = true)
+        val audit = LoggerFactory.getLogger("cosky.audit") as Logger
+        val lines = ListAppender<ILoggingEvent>().apply { start() }
+        val previous = audit.level
+        audit.level = Level.INFO
+        audit.addAppender(lines)
+        try {
+            // Reading any of these would answer 400.
+            listOf(
+                client.put().uri("/v1/roles/x"),
+                client.put().uri("/v1/namespaces/$NAMESPACE/configs/a"),
+                client.put().uri("/v1/namespaces/$NAMESPACE/instances/a"),
+                client.post().uri("/v1/namespaces/$NAMESPACE/configs:import"),
+                client.post().uri("/v1/namespaces/$NAMESPACE/configs/a:rollback"),
+                client.post().uri("/v1/serviceaccounts/root/tokens"),
+            ).forEach {
+                it.header("Authorization", nobody).contentType(MediaType.APPLICATION_JSON).bodyValue("no JSON")
+                    .exchange().expectStatus().isForbidden.reason().assert().isEqualTo("ERROR_REASON_PERMISSION_DENIED")
+            }
+            lines.list.map { it.formattedMessage }.forEach {
+                it.assert().contains("serviceaccount:nobody").contains("\"result\":\"PERMISSION_DENIED\"")
+            }
+            lines.list.size.assert().isEqualTo(6)
+        } finally {
+            audit.detachAppender(lines)
+            audit.level = previous
+        }
+    }
+
     @Test
     fun `an expiry left null never expires, and one that is not text is refused`() = runBlocking<Unit> {
         bootstrapAdmin()
@@ -650,6 +736,12 @@ class RestRoutesTest {
 
     private companion object {
         const val NAMESPACE = "prod"
+
+        /** What the directory of an archive unpacks to: a few hundred KiB of zip. */
+        const val DIRECTORY_MIB = 256
+
+        /** More JSON values than a body may hold. */
+        const val VALUES = 120_000
         const val INVALID_FORMAT = "VIOLATION_CODE_INVALID_FORMAT"
         const val NOT_ALLOWED = "VIOLATION_CODE_NOT_ALLOWED"
         const val OUT_OF_RANGE = "VIOLATION_CODE_OUT_OF_RANGE"

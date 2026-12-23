@@ -25,8 +25,14 @@ internal class FieldChecks(private val limits: Limits) {
 
     fun result(): List<Violation> = violations.toList()
 
+    /** Whether there are as many violations as anyone needs: an error lists a few KiB of them (§4.4). */
+    val isFull: Boolean
+        get() = violations.size >= MAX_VIOLATIONS
+
     fun add(field: String, code: ViolationCode, description: String) {
-        violations += Violation(field, code, description)
+        if (!isFull) {
+            violations += Violation(field, code, description)
+        }
     }
 
     /**
@@ -264,6 +270,7 @@ internal class FieldChecks(private val limits: Limits) {
 
     private companion object {
         const val UNRECOGNIZED = "UNRECOGNIZED"
+        const val MAX_VIOLATIONS = 1_000
     }
 }
 

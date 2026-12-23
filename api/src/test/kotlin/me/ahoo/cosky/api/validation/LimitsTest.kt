@@ -15,6 +15,10 @@ package me.ahoo.cosky.api.validation
 import me.ahoo.cosky.api.error.CoSkyException
 import me.ahoo.cosky.api.v1.ErrorReason
 import me.ahoo.cosky.api.v1.FieldViolation
+import me.ahoo.cosky.api.v1.ObjectMeta
+import me.ahoo.cosky.api.v1.Resource
+import me.ahoo.cosky.api.v1.RoleSpec
+import me.ahoo.cosky.api.v1.Rule
 import me.ahoo.cosky.api.v1.ViolationCode
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
@@ -46,6 +50,17 @@ class LimitsTest {
         limits.maxBatchBytes.assert().isEqualTo(8_388_608)
         limits.namespaceObjectSoftLimit.assert().isEqualTo(100_000)
         limits.configHistorySize.assert().isEqualTo(20)
+    }
+
+    /** Two bytes each: a resource within the size of a message can hold a million of them. */
+    @Test
+    fun `violations are collected as far as anyone needs them`() {
+        val role = Resource.newBuilder()
+            .setMeta(ObjectMeta.newBuilder().setNamespace("_system").setName("empty"))
+            .setRole(RoleSpec.newBuilder().addAllRules(List(100_000) { Rule.getDefaultInstance() }))
+            .build()
+
+        Validator.DEFAULT.validate(role).size.assert().isBetween(1, 1_000)
     }
 
     @Test

@@ -98,7 +98,7 @@ curl -X POST localhost:8080/v1/serviceaccounts/prod/tokens \
 返回的就是 token，只显示一次。把它作为 `cosky.token`（`COSKY_TOKEN`）交给应用。没有 token，或者 token 的角色不允许时，应用会在启动时停下并说明原因。
 
 - **只对这个 namespace 的这一代有效。** namespace 删除后再创建就是新的一代，账号也是新的，没有 token：旧 token 什么也访问不了。
-- **你自己建的不会被改动。** 已有同名的 ServiceAccount 或 RoleBinding 是你自己建的时，server 不动它们，这个 namespace 就没有自带的账号。
+- **你自己建的不会被改动。** 已有同名的 ServiceAccount 或 RoleBinding 是你自己建的时，server 不动它们，这个 namespace 就没有自带的账号。server 用标签 `cosky.namespace` 和 `cosky.generation` 标记自己创建的，对 ServiceAccount 或 RoleBinding 的写入既不能设置也不能去掉它们。
 - **关闭：** `cosky.auth.namespace-accounts: false`。已经建好的账号会保留，直到你删除它们。
 
 要区分各个应用、单独吊销某一个，或者在审计日志里看出是谁做的，就给应用建一个与服务同名的 ServiceAccount，绑定 `service`：它只能注册这个服务，读取的范围和 `client` 一样。
@@ -144,7 +144,7 @@ curl -X POST localhost:8080/v1/serviceaccounts/order/tokens \
 - 任一绑定角色的任一规则匹配，调用就被允许。规则只在它自己的 namespace 与绑定的 namespace 重叠的范围内生效。
 - `names` 留空匹配所有对象；否则是精确值，或以 `*` 结尾的前缀，匹配 Config 名称、Instance 的**服务名**或对象名。
 - 全局类型（Namespace、ServiceAccount、Role、RoleBinding）位于 namespace `_system`。
-- 谁都不能授予超出自己所持有的权限。写 Role 要求在规则列出的每个 namespace 中持有它的每条规则，`*` 只有在 `*` 上持有才算。写 RoleBinding 要求在绑定的 namespace 中持有它的角色所授予的权限：`service` 是每个主体自己服务的 Instance，主体是组时是任意服务的 Instance；还不存在的角色，要求持有那里的全部权限。为 ServiceAccount 创建 token 要求持有这个账号能做的一切。否则 server 返回 `PERMISSION_DENIED`，并说明你缺少哪一项。管理员持有全部权限，所以不受影响。
+- 谁都不能授予超出自己所持有的权限。写 Role 要求在规则列出的每个 namespace 中持有它的每条规则，`*` 只有在 `*` 上持有才算。写 RoleBinding 要求在绑定的 namespace 中持有它的角色所授予的权限：`service` 是每个主体自己服务的 Instance，主体是组时是任意服务的 Instance；还不存在的角色，要求持有那里的全部权限。为 ServiceAccount 创建 token 要求持有这个账号能做的一切；对 namespace 自带的账号，就是该 namespace 中的 `client`，不论它的绑定此刻是什么，因为 server 会恢复这个绑定。否则 server 返回 `PERMISSION_DENIED`，并说明你缺少哪一项。管理员持有全部权限，所以不受影响。
 - 能写 Role、RoleBinding 和 ServiceAccount 的人，仍然可以收回别人的权限，并把自己持有的权限授予任何人：只授予负责管理权限的人。
 - `GET` 包括列表，列表中只出现规则允许的对象。
 - 租约属于创建它的主体，所以一个账号不能把实例挂到别人的租约上。

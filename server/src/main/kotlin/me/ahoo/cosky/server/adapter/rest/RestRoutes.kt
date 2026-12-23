@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.reactor.awaitSingleOrNull
+import kotlinx.coroutines.yield
 import me.ahoo.cosky.api.VirtualThreads
 import me.ahoo.cosky.api.error.CoSkyException
 import me.ahoo.cosky.api.kind
@@ -248,6 +249,7 @@ class RestRoutes(
     }
 
     private suspend fun put(request: ServerRequest, key: ResourceKey): ServerResponse {
+        resources.requireWritable(key, callerOf(request))
         val expected = expectedRevisionOf(request)
         val resource = ProtoJson.parse(textOf(request, RESOURCE), Resource.newBuilder(), RESOURCE, RESOURCE)
         requireSamePlace(resource.meta, key)
@@ -295,6 +297,8 @@ class RestRoutes(
     }
 
     private suspend fun rollback(request: ServerRequest): ServerResponse {
+        val key = keyOf(request, Kind.KIND_CONFIG, request.pathVariable(NAMESPACE))
+        resources.requireWritable(key, callerOf(request))
         val expected = expectedRevisionOf(request)
         // The body is there for its revision alone: one that cannot be read is one without it.
         val body = ProtoJson.objectOf(textOf(request, TO_REVISION), TO_REVISION)
@@ -305,7 +309,7 @@ class RestRoutes(
             ?.asString?.toLongOrNull()
             ?: throw ProtoJson.invalid(TO_REVISION, "A revision from the history is required.")
         val response = resources.rollback(
-            keyOf(request, Kind.KIND_CONFIG, request.pathVariable(NAMESPACE)),
+            key,
             toRevision,
             expected,
             callerOf(request),
@@ -317,10 +321,16 @@ class RestRoutes(
     private suspend fun importConfigs(request: ServerRequest): ServerResponse {
         val namespace = request.pathVariable(NAMESPACE)
         val caller = callerOf(request)
+        val configs = ResourceKey.newBuilder().setNamespace(namespace).setKind(Kind.KIND_CONFIG).build()
+        resources.requireWritable(configs, caller)
         val archive = bytesOf(request, maxArchiveBytes, ProtoJson.BODY)
         // Everything that can be told before writing: an entry that cannot be read, a name, who may write it.
         ConfigArchive.read(archive, limits.maxConfigContentBytes) { entries ->
-            entries.forEach { (name, _) -> resources.requireImportable(namespace, name, caller) }
+            entries.forEach { (name, _) ->
+                resources.requireImportable(namespace, name, caller)
+                // Unpacking never waits for anything, so nothing else would get this thread until the last entry.
+                yield()
+            }
         }
         val items = JsonArray()
         val imported = mutableListOf<String>()
@@ -465,6 +475,7 @@ class RestRoutes(
      * thing it holds.
      */
     private suspend fun createToken(request: ServerRequest): ServerResponse {
+        tokens.requireManageable(request.pathVariable(NAME), callerOf(request))
         val expected = accountRevisionOf(request)
         val body = textOf(request, EXPIRES_AT).takeIf { it.isNotBlank() }
             ?.let { ProtoJson.parse(it, CreateTokenRequest.newBuilder(), EXPIRES_AT, "").build() }

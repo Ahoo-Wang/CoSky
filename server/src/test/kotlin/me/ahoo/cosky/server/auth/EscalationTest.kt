@@ -26,6 +26,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.cosky.api.VirtualThreads
 import me.ahoo.cosky.api.error.CoSkyException
+import me.ahoo.cosky.api.kind
+import me.ahoo.cosky.api.v1.DeleteRequest
 import me.ahoo.cosky.api.v1.ErrorReason
 import me.ahoo.cosky.api.v1.Kind
 import me.ahoo.cosky.api.v1.PutRequest
@@ -33,6 +35,7 @@ import me.ahoo.cosky.api.v1.Resource
 import me.ahoo.cosky.api.v1.Rule
 import me.ahoo.cosky.api.v1.Subject
 import me.ahoo.cosky.api.v1.Verb
+import me.ahoo.cosky.api.v1.namespaceSpec
 import me.ahoo.cosky.api.v1.objectMeta
 import me.ahoo.cosky.api.v1.resource
 import me.ahoo.cosky.api.v1.roleBindingSpec
@@ -206,6 +209,86 @@ class EscalationTest {
         refused { tokens.create("root", null, ops) }
         store.readAll(NamingRules.SYSTEM_NAMESPACE).first { it.meta.name == "root" }
             .serviceAccount.tokensList.assert().isEmpty()
+    }
+
+    private val accounts = NamespaceAccounts(lagging, caches)
+
+    private fun labeled(resource: Resource, namespace: String, generation: Long): Resource = resource.toBuilder()
+        .apply {
+            metaBuilder.putLabels(NamespaceAccounts.NAMESPACE_LABEL, namespace)
+            metaBuilder.putLabels(NamespaceAccounts.GENERATION_LABEL, generation.toString())
+        }
+        .build()
+
+    private suspend fun latest(kind: Kind, name: String): Resource? =
+        caches.latestViewAt(NamingRules.SYSTEM_NAMESPACE, 3.seconds).objects.values
+            .firstOrNull { it.kind == kind && it.meta.name == name }
+
+    /** [ops] manages access, deleting included, and holds nothing in the namespace prod, which has its own account. */
+    private suspend fun managedProd() {
+        system(
+            resource {
+                meta = meta("prod")
+                namespace = namespaceSpec {}
+            },
+            role("manager", *manager.role.rulesList.toTypedArray(), rule(Kind.KIND_ROLE_BINDING, Verb.VERB_DELETE)),
+            binding("ops-manager", "manager", "ops", "*"),
+        )
+        accounts.reconcile()
+        refused { tokens.create("prod", null, ops) }
+    }
+
+    @Test
+    fun `a token of a namespace's account takes what the server gives it back, whatever its binding holds now`() =
+        scenario {
+            managedProd()
+
+            // The server puts the binding back, and a token made meanwhile would hold what it grants.
+            resources.delete(DeleteRequest.newBuilder().setKey(binding("prod", "client", "prod").key).build(), ops)
+            refused { tokens.create("prod", null, ops) }.message.assert().contains("serviceaccount:prod")
+            accounts.reconcile()
+            latest(Kind.KIND_ROLE_BINDING, "prod").assert().isNotNull()
+
+            put(labeled(binding("prod", "client", "prod", "_system"), "prod", 1))
+            refused { tokens.create("prod", null, ops) }
+        }
+
+    @Test
+    fun `nobody passes an account of theirs off as a namespace's own`() = scenario {
+        system(manager, binding("ops-manager", "manager", "ops", "*"))
+        put(account("prod")).changed.assert().isTrue()
+        val token = tokens.create("prod", null, ops).token.plaintext
+        system(
+            resource {
+                meta = meta("prod")
+                namespace = namespaceSpec {}
+            },
+        )
+        val generation = latest(Kind.KIND_NAMESPACE, "prod")!!.meta.createRevision
+
+        put(labeled(account("prod"), "prod", generation))
+        accounts.reconcile()
+
+        NamespaceAccounts.isManaged(latest(Kind.KIND_SERVICE_ACCOUNT, "prod")!!).assert().isFalse()
+        latest(Kind.KIND_ROLE_BINDING, "prod").assert().isNull()
+        access.permission(access.authenticate(token), Verb.VERB_GET, Kind.KIND_CONFIG, "prod")
+            .assert().isEqualTo(Permission.None)
+    }
+
+    @Test
+    fun `writing a namespace's own account or binding keeps the labels that say so`() = scenario {
+        managedProd()
+        val admin = Caller(Principal(Subject.Type.TYPE_SERVICE_ACCOUNT, "root"))
+        system(account("root"), binding("root", "admin", "root", "*"))
+        val generation = NamespaceAccounts.generationOf(latest(Kind.KIND_SERVICE_ACCOUNT, "prod")!!)
+
+        put(account("prod").toBuilder().apply { serviceAccountBuilder.description = "Ours" }.build(), admin)
+        put(binding("prod", "viewer", "prod", "prod"), admin)
+
+        listOf(Kind.KIND_SERVICE_ACCOUNT, Kind.KIND_ROLE_BINDING).forEach {
+            NamespaceAccounts.generationOf(latest(it, "prod")!!).assert().isEqualTo(generation)
+        }
+        latest(Kind.KIND_ROLE_BINDING, "prod")!!.roleBinding.role.assert().isEqualTo("viewer")
     }
 
     @Test

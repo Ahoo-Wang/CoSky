@@ -26,6 +26,8 @@ import me.ahoo.cosky.api.v1.roleSpec
 import me.ahoo.cosky.api.validation.NamingRules
 import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertTimeoutPreemptively
+import java.time.Duration
 
 /**
  * Nobody gives more than they hold (design §7.8): what a Role, a RoleBinding or a token grants, against its writer.
@@ -259,5 +261,23 @@ class AccessModelEscalationTest {
         model.escalationOf(ann, Grant.OfBinding(spec("admin", listOf("*"), subject("ann", Subject.Type.TYPE_USER))))
             .assert().isNull()
         model.escalationOf(ops, Grant.OfBinding(spec("admin", listOf("*")))).assert().isNotNull()
+    }
+
+    @Test
+    fun `a rule that repeats itself, or names many namespaces, is compared once`() {
+        val model = model(binding("viewer", listOf("*")))
+        val kinds = List(REPEATED) { Kind.KIND_CONFIG }
+        val verbs = List(REPEATED) { Verb.VERB_GET }
+
+        // Compared one by one, this takes minutes on a thread nothing else gets meanwhile.
+        assertTimeoutPreemptively(Duration.ofSeconds(5)) {
+            model.role(rule(kinds, verbs)).assert().isNull()
+            model.role(rule(kinds, verbs, List(REPEATED) { "ns-$it" })).assert().isNull()
+            model.role(rule(kinds, verbs + Verb.VERB_PUT, listOf("prod"))).assert().contains("PUT CONFIG")
+        }
+    }
+
+    private companion object {
+        const val REPEATED = 20_000
     }
 }
