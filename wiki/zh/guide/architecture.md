@@ -5,7 +5,7 @@ description: 数据模型、变化如何传递，以及系统部分失效时会�
 
 # 架构
 
-本页说明 CoSky 如何工作、保证什么。每个决定背后的理由见[设计文档](https://github.com/Ahoo-Wang/CoSky/blob/main/docs/architecture-redesign.md)。
+面向评估 CoSky 或在大规模场景下运维它的工程师：本页说明 CoSky 如何工作、提供什么保证，以及系统部分失效时会发生什么。每个决定背后的理由见[设计文档](https://github.com/Ahoo-Wang/CoSky/blob/main/docs/architecture-redesign.md)。
 
 ```mermaid
 graph TB
@@ -35,7 +35,7 @@ graph TB
 ## 一次写入
 
 1. server 校验请求并检查权限。
-2. 一个 Lua 脚本原子地完成：按要求比较期望的 revision，给 namespace 分配下一个 revision，保存对象，并把变化追加到 namespace 的日志（一个 Redis Stream）。
+2. 一个 Lua 脚本原子地完成：按要求比较期望的 revision，若附带租约则校验租约有效，给 namespace 分配下一个 revision，保存对象，把变化追加到 namespace 的日志（一个 Redis Stream），并发布提示唤醒跟随者。
 3. 确认写入。
 
 写入已有的内容不会有任何变化，也不产生 revision。
@@ -56,9 +56,9 @@ Watcher 不加锁地读取这些视图。慢的 watcher 只是错过中间的视
 - **投递**：一条流内恰好一次。跨重连至少一次，客户端丢弃已应用的部分。
 - **续传**：重连到任何副本的客户端都从看到的 revision 继续。
 - **读取**来自本地视图，可能稍有滞后。传播延迟[测得](./performance.md)在 5,000 个连接时低于 200 毫秒。
-- **写入**发往主节点，且是原子的。`minRevision` 让 REST 调用方可以从任何副本读到自己的写入。
+- **写入**发往主节点，且是原子的。`minRevision` 让调用方（无论 gRPC 还是 REST）都可以从任何副本读到自己的写入。
 
-作为安全网，客户端还会每 30 分钟左右从新的快照重新开始一次。
+作为安全网，客户端还会每 30 分钟左右从新的快照重新开始一次。Java/Kotlin 客户端的默认 gRPC 通道运行在两个共享的守护 Netty NIO 事件循环线程上，而不是 epoll，以避免 Linux/IPVS 环境下 server 消失后 epoll 事件循环空转的问题。
 
 ## 租约
 
@@ -84,11 +84,11 @@ Redis 复制是异步的，所以故障切换可能丢失最近的写入，revis
 | 租约已不存在 | 客户端重新注册全部实例 |
 | 与存储的定期比较 | 替换 epoch，随后发生以上全部 |
 
-系统会回到一致的状态，但 Redis 丢失的内容不会回来。恢复 Config 需要应用方从历史中找回或重新写入。
+系统会回到一致的状态，但 Redis 丢失的内容不会回来。恢复 Config 需要应用方从历史中找回或重新写入。如果 Redis 暂时拒绝更换 epoch——例如配置了 `min-replicas-to-write` 的新主节点在尚未连上副本时——各副本会继续提供最后的视图并记住这次分叉，直到更换成功，即使期间 revision 再次涨回原值也不会遗忘。
 
 ## server 不可用时
 
-应用继续提供本地视图。重启时从磁盘加载[快照](./sdk.md#快照)。既没有快照也没有 server 时，非 `optional` 的导入会让启动失败，这样应用就不会在没有配置的情况下运行。
+应用继续提供本地视图。重启时从磁盘加载[快照](./sdk.md#快照)；每个 watch 总共最多等待 1 秒等 server 应答（流结束时立即停止等待），随后回退到快照，避免在 server 不可达时每次调用都反复等待。既没有快照也没有 server 时，非 `optional` 的导入会让启动失败，这样应用就不会在没有配置的情况下运行。
 
 ## 为什么要有 server
 

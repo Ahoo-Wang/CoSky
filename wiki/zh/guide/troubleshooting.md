@@ -79,7 +79,7 @@ Redis 不可用时副本仍然就绪，这是有意的：Redis 是共享依赖�
 
 ## 调用因 token 被拒绝
 
-`cosky_auth_failures_total{reason}` 统计这些调用。每一次也是[审计日志](./security.md#审计)中的一行，结果为 `UNAUTHENTICATED`，`remote` 中是调用方地址。
+`cosky_auth_failures_total{reason}` 统计这些调用。每一次也是[审计日志](./security.md#审计)中的一行，`remote` 中是调用方地址，`result` 在 `missing` 和 `invalid` 时为 `UNAUTHENTICATED`，在 `unavailable` 时为 `UNAVAILABLE`。
 
 | 原因 | 含义 | 处理 |
 |---|---|---|
@@ -87,7 +87,7 @@ Redis 不可用时副本仍然就绪，这是有意的：Redis 是共享依赖�
 | `invalid` | token 格式不对、未知、已吊销或已过期，或 ID token 没通过 OIDC 校验 | 通常是吊销或轮换后仍在使用的 token。 |
 | `unavailable` | 无法判定：访问规则还在加载，或身份提供方不可达 | 伴随故障出现，`_system` 上的 `REPLICA_NOT_READY` 或 `IDENTITY_PROVIDER_UNAVAILABLE` 会显示出来。 |
 
-token 被拒绝的应用无法启动，它以 `CoSky refused to register service <name> in namespace <namespace>: UNAUTHENTICATED` 结束。运行中 token 被吊销的应用会失去它的流，并停留在 `DEGRADED`。
+token 被拒绝的应用无法启动，它以 `CoSky refused to load Config <name> of namespace <namespace>: UNAUTHENTICATED`（导入必需的 Config 时）或 `CoSky refused to register service <name> in namespace <namespace>: UNAUTHENTICATED` 结束。运行中 token 被吊销的应用会失去它的流，并停留在 `DEGRADED`。
 
 `PERMISSION_DENIED`（403）不计入其中：token 有效，只是它的角色不允许这次调用。用这个 token 访问 `GET /v1/me` 可以看到它拥有的规则。
 
@@ -105,7 +105,7 @@ token 被拒绝的应用无法启动，它以 `CoSky refused to register service
 
 ## 应用启动时使用旧值
 
-客户端把它 watch 的内容的[快照](./sdk.md#快照)保存在 `~/.cosky`，启动时从它开始，处于 `DEGRADED`，直到连上 server。读取时最多等 1 秒等 server 回应，所以只有在没有 server 应答、或应答慢于 1 秒时，它才提供上一次运行看到的内容：Config 的旧内容，或者旧的实例列表。空列表会让按这个服务名的调用失败。连上之后，它跟随 server，一次刷新就会替换旧值。
+客户端把它 watch 的内容的[快照](./sdk.md#快照)保存在 `~/.cosky`，启动时从它开始，处于 `DEGRADED`，直到连上 server。每个 watch 总共最多等 1 秒等 server 回应（流失败时提前停止等待），所以只有在没有 server 应答、或应答慢于 1 秒时，它才提供上一次运行看到的内容：Config 的旧内容，或者旧的实例列表。空列表会让按这个服务名的调用失败。连上之后，它跟随 server，一次刷新就会替换旧值。
 
 快照按端点和 token 区分。所以与上一个开发 server 地址相同的新 server，比如 `localhost:9090`，会看到应用从上一个 server 提供过的内容开始，尽管它自己什么也没保留。要从头开始，删除 `~/.cosky`，或者设置 `cosky.snapshot.enabled=false`。
 
@@ -144,7 +144,7 @@ token 被拒绝的应用无法启动，它以 `CoSky refused to register service
 
 ## cosky_reaper_failures_total 上升
 
-回收器回收或巡检某个 namespace 时，存储在这个 namespace 上失败了。回收器继续处理其他 namespace，这个 namespace 单独等待自己的宽限。日志中有 `The store failed on namespace <namespace>; it waits out a grace, and the others go on.`，之后是 `The store answers on namespace <namespace> again`。
+回收器回收或巡检某个 namespace 时，存储在这个 namespace 上失败了。回收器继续处理其他 namespace，这个 namespace 单独等待自己的宽限。日志中有 `The store failed on namespace <namespace>; it waits out a grace, and the others go on.`（巡检时为 `Could not reconcile namespace <namespace>; going on with the others.`），之后是 `The store answers on namespace <namespace> again; it is reaped once its grace is over.`。
 
 在 Redis Cluster 上，请检查存放这个 namespace 的分片及其故障切换。分片故障如何影响回收，见[服务发现](./service-discovery.md#出故障时)。整个存储失败时，日志中出现的是 `A reaper tick failed.`。
 

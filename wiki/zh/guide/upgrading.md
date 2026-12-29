@@ -34,6 +34,14 @@ alpha 和 beta 没有这样的承诺。每个版本的说明都写明了怎样�
 
 更新期间，`cosky_watch_gone_total` 显示有多少客户端没能续传、读取了新快照；它上升时怎么办，见[故障排查](./troubleshooting.md#cosky-watch-gone-total-上升)。
 
+## 值得注意的 8.0.x 变化
+
+在 8.0.x 内，server 和应用可以各自独立滚动升级，Redis 中的数据保持兼容。升级前值得留意的两版行为变化如下：
+
+- **8.0.1 —— 客户端默认使用 NIO 传输：** 客户端的 gRPC 通道改用 Java 的 NIO 而不是 epoll，修复了 server 断开后 Linux 上事件循环空转占满单核的问题（[故障排查](./troubleshooting.md#server-断开后应用占满一个核)）。此前仅为 CoSky 添加了 `-Dio.grpc.netty.shaded.io.netty.transport.noNative=true` 的应用可以去掉它。
+- **8.0.2 —— 错误的 Spring profile 配置会快速失败：** 如果把 `spring.config.import` 放在公共 YAML 文档中，又在某个 profile 文档中覆盖了 `cosky.namespace` 或 `cosky.endpoints`，应用现在会拒绝启动，而不是悄悄加载另一个环境的 Config；`application-<profile>.yaml` 中未能生效于 `application.yaml` 导入的设置会记录警告（[配置管理](./configuration.md#按-profile-设置)）。
+- **8.0.2 —— 更严格的 REST 写入校验与 namespace 自带账号 token 鉴权：** 无权限的写入调用（Put、回滚、导入、创建 token）会在读取请求体之前直接返回 `403`，而不是因请求体无效返回 `400`；非归档 JSON 请求体上限为 200,000 个 JSON token（`VIOLATION_CODE_TOO_MANY`），导入的 Config 归档中的目录项必须为空。server 会保护 ServiceAccount 和 RoleBinding 上自有的 `cosky.namespace` 与 `cosky.generation` 标签；为 namespace 自带账号创建 token 时，始终按 server 赋予该账号在该 namespace 的 `client` 权限校验，即使其绑定被删除或替换且尚待协调恢复（[安全](./security.md#给应用的-token)）。
+
 ## 从 8.0 beta 升级到 rc.1
 
 rc.1 确定了这个承诺所保持的内容，所以它的改动比一个 beta 多。Redis 中的数据没有变化：原地升级 server，然后升级应用，在同一个时间窗口内完成。beta 应用与 rc.1 server，或者反过来，对“位置已失效的 watch 怎样结束”的表达互不认识，这样的 watch 只有在应用重启后才会重新开始。

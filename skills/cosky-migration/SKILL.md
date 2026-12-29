@@ -43,7 +43,7 @@ Before changing anything, find out:
 | `spring.data.redis.*` / `spring.redis.*` used only for CoSky | Remove; set `cosky.endpoints` (the server's gRPC address) instead |
 | — | `cosky.token-file` or `cosky.token`: every call carries a token now |
 
-Leave alone any Redis settings the application uses for itself. Code that read a Config by name through the old SDK moves to the `CoSkyClient` bean: `client.namespace("dev").configs.load("dictionary.json")` reads it once, and `.watch(...)` follows changes.
+Leave alone any Redis settings the application uses for itself. When moving `bootstrap.yaml` and profile files into `application.yaml`, keep `cosky.namespace` and `cosky.endpoints` in the same document as `spring.config.import` or in environment variables: since 8.0.2, an application refuses to start if a profile document overrides them after a shared import loaded. Code that read a Config by name through the old SDK moves to the `CoSkyClient` bean: `client.namespace("dev").configs.load("dictionary.json")` reads it once, and `.watch(...)` follows changes.
 
 The new settings, token included, are what `cosky-integration` describes; follow it for each application.
 
@@ -65,8 +65,8 @@ Each [release](https://github.com/Ahoo-Wang/CoSky/releases) carries `cosky-migra
    - **Namespaces.** `cosky-{default}` maps to `default` and `{dev}` to `dev` by themselves. Name others with `--namespace 'Old_Name=new-name'`, or leave one out with `--namespace 'Old_Name='`.
    - **Configs 8.0 refuses,** such as a name holding `:` or content over 1 MiB.
    - **Configs without an extension** are taken as YAML, as 6.x assumed. `--default-format` says otherwise.
-3. **Accounts.** Each 8.0 namespace comes with an account of its own name, bound to `client` there. Its applications share one token, so create one token per namespace, not one per service: the Dashboard's **Connect** on the namespace's row does it. Rebuild people's access from the report's users and roles, as OIDC groups or ServiceAccounts.
-4. **Import, once Configs stop changing on the old side:**
+3. **Accounts.** Each 8.0 namespace comes with an account of its own name, bound to `client` there. Its applications share one token, so create one token per namespace, not one per service: create the namespaces first (or let step 4 create them during import), then use the Dashboard's **Connect** on the namespace's row (or `POST /v1/serviceaccounts/<namespace>/tokens`). Rebuild people's access from the report's users and roles, as OIDC groups or ServiceAccounts.
+4. **Import, once Configs stop changing on the old side** (`--history` imports the versions 6.x still holds, oldest first, of which 8.0 keeps the newest 20):
 
    ```bash
    cosky-migrate --target http://cosky:8080 --history

@@ -18,8 +18,8 @@ CoSky 的所有键都以 `cosky:` 开头，每个 namespace 的键共用哈希�
 | 每个 namespace 的变更日志 | 最多 `cosky.watch.window` 条、`cosky.watch.window-bytes` 字节。客户端从这里续传。 |
 | 每个 namespace 的 revision 和 epoch | 客户端位置的含义，详见[架构](./architecture.md#redis-丢失写入时) |
 | 租约，以及它们的到期时间、TTL 和所有者 | 挂在租约上的实例随它到期而删除 |
-| 拓扑 | 每个副本每 30 秒重新写入一次 |
-| 回收器的锁 | 只持有几秒 |
+| 拓扑 | 每个副本每 30 秒重新写入一次（`cosky.view.topology-flush-interval`），未刷新则在三个周期后过期 |
+| 回收器的锁 | 只持有几秒（`cosky.lease.lock-ttl`，默认 15 秒） |
 
 token 只保存它的 SHA-256，所以备份中没有能用的 token。但备份中有原样的 Config 内容，没有加密：请像保护 Redis 一样保护备份。
 

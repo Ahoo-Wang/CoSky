@@ -18,9 +18,9 @@ links it with `Fixes #<number>`, so the issue closes when the change is merged.
 
 | Tool | Version | Used for |
 |---|---|---|
-| JDK | 21 and 25 | Gradle build (toolchain 21); the server's tests run on 25 |
-| Docker | Any recent version | Integration tests (Testcontainers) |
-| Node.js + pnpm | Node 22.12+, pnpm 10+ | `dashboard/` and `wiki/` only |
+| JDK | 21 and 25 | Gradle build (toolchain 21); the server's tests and `:server:run` run on 25 |
+| Docker | Any recent version | Integration tests (Testcontainers) and Cross-Version Compatibility |
+| Node.js + pnpm | Node 22.12+ (CI uses 24), pnpm 10 (`dashboard/`) / pnpm 12 (`wiki/`) | `dashboard/` and `wiki/` only |
 
 ```bash
 ./gradlew check                 # compile, test, detekt, license headers, coverage floor
@@ -64,8 +64,10 @@ links it with `Fixes #<number>`, so the issue closes when the change is merged.
 - `main` and `v6` are protected: every change goes through a pull request, and code owners
   ([CODEOWNERS](.github/CODEOWNERS)) are requested for review automatically.
 - The pull request template lists what reviewers check: tests, documentation and compatibility.
-- The build (`Integration Test`: tests, static analysis, license headers, coverage floor), `Redis Compatibility` and
-  the image test (`Push Docker image`) must pass before merging; CodeQL and Codecov report on every pull request too.
+- The build (`Integration Test`: tests, static analysis, license headers, coverage floor), the four compatibility checks
+  (`Proto Compatibility`, `ABI Compatibility`, `REST Compatibility`, `Properties and Metrics Compatibility`),
+  `Redis Compatibility` and the image test (`Push Docker image`) must pass before merging; `Wiki` runs on `wiki/**`
+  changes, and `Cross-Version Compatibility`, `CodeQL` and `Codecov` report on every pull request too.
 - Review conversations must be resolved, by a change or an answer, before merging.
 - History stays linear: no force pushes to `main` or `v6`, and pull requests are squash-merged.
 
@@ -86,11 +88,11 @@ In `cosky-api` that API is the generated types, `CoSkyException` and `ErrorCodes
 `@InternalCoSkyApi` is shared by CoSky's own modules and may change in any release, as may the Kotlin API of
 `cosky-server`, `cosky-store`, `cosky-store-redis`, `cosky-migration`, `cosky-test` and `cosky-conformance-test`.
 
-Four CI jobs watch what only grows. During the betas they report, and from the release candidate they are required
-checks:
+Four CI jobs watch what only grows. From `8.0.0-rc.1` onward they are required checks (before the release candidate they
+only reported):
 
-- **Proto Compatibility** checks the protos against a pull request's base with `./gradlew :api:bufBreaking`, by the
-  rules in `api/src/main/proto/buf.yaml`.
+- **Proto Compatibility** checks the protos against a pull request's base with `./gradlew :api:bufBreaking`
+  (`.github/scripts/proto-only-grows.sh`), by the rules in `api/src/main/proto/buf.yaml`.
 - **ABI Compatibility** runs `./gradlew checkKotlinAbi` on the Kotlin API of `cosky-api`, `cosky-client` and
   `cosky-spring-boot-starter`, which each module keeps in `api/<module>.api`. A pull request that changes that API runs
   `./gradlew updateKotlinAbi` and commits the result, so reviewers see the change. It also fails when a line of the
@@ -99,8 +101,9 @@ checks:
   `oasdiff breaking` (`.github/scripts/rest-only-grows.sh`): routes, parameters, headers, status codes and schemas.
 - **Properties and Metrics Compatibility** fails when a property of the configuration metadata the server and the
   starter ship, or a metric of the table in `wiki/guide/deployment.md` with its labels, is gone
-  (`.github/scripts/names-only-grow.sh`). `ConfigurationMetadataTest` holds the metadata to the code and
-  `MetricsReferenceTest` holds that table to the server, so a pull request that adds one adds it there too.
+  (`.github/scripts/names-only-grow.sh`). `ConfigurationMetadataTest` holds the metadata to the code and to
+  `wiki/guide/properties.md` (`wiki/zh/guide/properties.md`), and `MetricsReferenceTest` holds that table (in both
+  languages) to the server, so a pull request that adds one adds it there too.
 
 All four decide by the base's version: they only warn while it is an alpha or a beta, or when the pull request raises
 the major version, and fail from the release candidate on.

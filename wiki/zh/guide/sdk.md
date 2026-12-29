@@ -5,7 +5,7 @@ description: 不依赖 Spring 使用 Kotlin 客户端，了解快照和连接状
 
 # 使用 SDK
 
-`cosky-client` 是一个协程客户端，不依赖 Spring 或 Redis，starter 就构建在它之上。需要 JDK 21 或更高版本。
+面向不依赖 Spring 的 Kotlin 开发者，以及使用其他语言接入 CoSky 的工程师：`cosky-client` 是一个协程客户端，不依赖 Spring 或 Redis，starter 就构建在它之上。需要 JDK 21 或更高版本。
 
 ```kotlin
 implementation("me.ahoo.cosky:cosky-client:8.0.2")
@@ -39,6 +39,10 @@ server 拒绝 watch 时，比如没有权限或 namespace 不存在，`load` 会
 ## 查找实例
 
 ```kotlin
+// 读一次，等待第一个视图。
+val current: List<Resource> = prod.instances.load("payment")
+
+// 始终最新，从内存读取。
 val instances: StateFlow<List<Resource>> = prod.instances.watch("payment")
 val services: Set<String> = prod.instances.services()
 
@@ -46,7 +50,7 @@ val balancer = prod.loadBalancer("payment")
 val chosen: Resource? = balancer.choose()
 ```
 
-`choose()` 按权重比例随机选择，不分配内存，也不挂起。没有可选的实例时返回 `null`。
+`choose()` 按权重比例随机选择，不分配内存，也不挂起。没有可选的实例时返回 `null`。如果希望在正权重实例间轮询，也可以使用 `RoundRobinLoadBalancer(instances)`。
 
 ## 注册
 
@@ -101,7 +105,7 @@ try {
 
 ## 快照
 
-客户端把视图写入 `~/.cosky`（`snapshotDir`，starter 中为 `cosky.snapshot.dir`），重启后先从这里恢复，状态为 `DEGRADED`，直到连上 server。从快照读取的 `load` 最多等 1 秒等 server 回应，这样 server 在的时候，过时的快照、或同一地址上另一个 server 的快照不会被当作事实；没有 server 应答时立即读取快照。这对在同一块磁盘上重启的进程有用。在 Kubernetes 中需要持久卷。默认目录不可写时（比如容器里没有家目录的用户），快照会关闭，客户端在 info 级别记录一次。
+客户端把视图写入 `~/.cosky`（`snapshotDir`，starter 中为 `cosky.snapshot.dir`），重启后先从这里恢复，状态为 `DEGRADED`，直到连上 server。每个 watch 总共最多等 1 秒等 server 回应（流失败时提前停止等待），这样 server 在的时候，过时的快照、或同一地址上另一个 server 的快照不会被当作事实；等待结束后，`load` 立即读取快照。这对在同一块磁盘上重启的进程有用。在 Kubernetes 中需要持久卷。默认目录不可写时（比如容器里没有家目录的用户），快照会关闭，客户端在 info 级别记录一次；显式设置的 `snapshotDir` 不可写时，客户端会记录一次警告，并继续从内存提供服务。
 
 快照没有加密，目录权限是 `0700`，文件权限是 `0600`；没有 POSIX 权限的文件系统（如 Windows）沿用所在目录的权限，在用户主目录下即只有该用户可读写。`snapshotIncludeConfig = false` 让 Config 内容不落盘，`snapshotDir = null` 关闭快照。
 
@@ -131,4 +135,4 @@ resources.put(putRequest { resource = /* ... */ })
 
 ## 其他语言
 
-客户端没有任何特权，一切都走公开协议。proto 在 `api/src/main/proto`，`./gradlew :api:generateOpenApi` 把 OpenAPI 文档写到 `api/build/openapi/cosky.yaml`。符合规范的客户端要遵守[设计文档](https://github.com/Ahoo-Wang/CoSky/blob/main/docs/architecture-redesign.md)中关于 Watch 位置和租约续期的规定，`conformance-test` 中有 Kotlin 客户端通过的测试套件。
+客户端没有任何特权，一切都走公开协议。proto 在 [`api/src/main/proto`](https://github.com/Ahoo-Wang/CoSky/tree/main/api/src/main/proto)，`./gradlew :api:generateOpenApi` 把 OpenAPI 文档写到 `api/build/openapi/cosky.yaml`。符合规范的客户端要遵守[设计文档](https://github.com/Ahoo-Wang/CoSky/blob/main/docs/architecture-redesign.md)中关于 Watch 位置和租约续期的规定，[`testing/conformance-test`](https://github.com/Ahoo-Wang/CoSky/tree/main/testing/conformance-test) 中有 Kotlin 客户端通过的测试套件。

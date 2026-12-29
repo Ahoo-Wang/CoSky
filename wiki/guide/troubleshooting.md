@@ -79,7 +79,7 @@ The four reasons of 503 mean the same to a client: try another replica, or try l
 
 ## Calls refused for their token
 
-`cosky_auth_failures_total{reason}` counts them. Each is also a line in the [audit log](./security.md#audit), with the result `UNAUTHENTICATED` and the caller's address in `remote`.
+`cosky_auth_failures_total{reason}` counts them. Each is also a line in the [audit log](./security.md#audit), with the caller's address in `remote` and `result` set to `UNAUTHENTICATED` for `missing` and `invalid`, or `UNAVAILABLE` for `unavailable`.
 
 | Reason | Means | Do |
 |---|---|---|
@@ -87,7 +87,7 @@ The four reasons of 503 mean the same to a client: try another replica, or try l
 | `invalid` | A token that is malformed, unknown, revoked or expired, or an ID token the OIDC checks refuse | Usually a token revoked or rotated while still in use. |
 | `unavailable` | It could not be decided: the access rules are loading, or the identity provider is out of reach | It comes with an outage, which `REPLICA_NOT_READY` on `_system` or `IDENTITY_PROVIDER_UNAVAILABLE` shows. |
 
-An application whose token is refused does not start. It ends with `CoSky refused to register service <name> in namespace <namespace>: UNAUTHENTICATED`. One whose token is revoked while it runs loses its streams, and stays `DEGRADED`.
+An application whose token is refused does not start. It ends with `CoSky refused to load Config <name> of namespace <namespace>: UNAUTHENTICATED` (when importing a required Config) or `CoSky refused to register service <name> in namespace <namespace>: UNAUTHENTICATED`. One whose token is revoked while it runs loses its streams, and stays `DEGRADED`.
 
 `PERMISSION_DENIED` (403) is not counted there: the token is valid, and its roles do not allow the call. `GET /v1/me` with that token shows the rules it has.
 
@@ -105,7 +105,7 @@ The client backs off up to 10 seconds between attempts. A server with [TLS](./se
 
 ## An application starts with old values
 
-The client keeps a [snapshot](./sdk.md#snapshots) of what it watches in `~/.cosky`, and starts from it, `DEGRADED`, until it reaches a server. A read waits up to a second for the server to answer, so it serves what its last run saw only while no server answers, or one answers slower than that: a Config's old content, or an old list of instances. An empty list fails a call by that service's name. Once connected, it follows the server, and a refresh replaces the old values.
+The client keeps a [snapshot](./sdk.md#snapshots) of what it watches in `~/.cosky`, and starts from it, `DEGRADED`, until it reaches a server. Each watch waits up to a second in all for the server to answer (stopping sooner if the stream fails), so it serves what its last run saw only while no server answers, or one answers slower than that: a Config's old content, or an old list of instances. An empty list fails a call by that service's name. Once connected, it follows the server, and a refresh replaces the old values.
 
 Snapshots are kept per set of endpoints and token. So a development server at the same address as the one before, such as `localhost:9090`, finds the applications starting from what the earlier one served, though it kept nothing. To start clean, delete `~/.cosky`, or set `cosky.snapshot.enabled=false`.
 
@@ -144,7 +144,7 @@ If the processes really are gone, as on nodes that failed, reaping starts again 
 
 ## cosky_reaper_failures_total rises
 
-The store failed on that namespace while the reaper was reaping or checking it. The reaper goes on with the other namespaces, and this one waits out a grace of its own. The log says `The store failed on namespace <namespace>; it waits out a grace, and the others go on.`, and later `The store answers on namespace <namespace> again`.
+The store failed on that namespace while the reaper was reaping or reconciling it. The reaper goes on with the other namespaces, and this one waits out a grace of its own. The log says `The store failed on namespace <namespace>; it waits out a grace, and the others go on.` (or `Could not reconcile namespace <namespace>; going on with the others.` during reconciliation), and later `The store answers on namespace <namespace> again; it is reaped once its grace is over.`.
 
 On a Redis Cluster, look at the shard that holds the namespace, and its failover. [Service Discovery](./service-discovery.md#when-things-fail) says how a shard's failure affects reaping. When the store fails as a whole, the log says `A reaper tick failed.` instead.
 

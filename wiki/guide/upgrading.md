@@ -34,6 +34,14 @@ During a rolling update, replicas of both releases share Redis and serve clients
 
 While it runs, `cosky_watch_gone_total` shows clients that had to read a fresh snapshot instead of resuming, and [Troubleshooting](./troubleshooting.md#clients-start-over-cosky-watch-gone-total-rises) says what to do if it rises.
 
+## Notable changes in 8.0.x
+
+Within 8.0.x, servers and applications roll independently and the data in Redis stays compatible. Two patch releases brought visible behavior changes worth checking before upgrading:
+
+- **8.0.1 — NIO client transport by default:** the client's gRPC channel runs over Java's NIO instead of epoll, fixing the Linux CPU spin when a server goes away ([Troubleshooting](./troubleshooting.md#applications-spend-a-core-after-the-server-goes-away)). Applications that added `-Dio.grpc.netty.shaded.io.netty.transport.noNative=true` only for CoSky can drop it.
+- **8.0.2 — Misconfigured Spring profiles fail fast:** an application that puts `spring.config.import` in a shared YAML document while overriding `cosky.namespace` or `cosky.endpoints` in a profile document now refuses to start instead of silently loading Configs from another environment, and late settings in `application-<profile>.yaml` log a warning ([Configuration](./configuration.md#settings-by-profile)).
+- **8.0.2 — Stricter REST writes and namespace-account tokens:** unauthorized write calls (Put, rollback, import, token creation) are refused with `403` before reading the request body instead of returning `400` on an invalid body; non-archive JSON request bodies are capped at 200,000 JSON tokens (`VIOLATION_CODE_TOO_MANY`), and directory entries in imported Config archives must be empty. The server preserves its `cosky.namespace` and `cosky.generation` labels on ServiceAccounts and RoleBindings, and creating a token for a namespace's built-in account checks the server-granted `client` role in that namespace even while reconciliation restores a deleted or replaced binding ([Security](./security.md#a-token-for-an-application)).
+
 ## From an 8.0 beta to rc.1
 
 rc.1 settled what the promise keeps, so it changed more than a beta did. The data in Redis is unchanged: upgrade the servers in place, then the applications, in one window. A beta application and an rc.1 server, or the reverse, end a watch whose position is gone in ways the other does not know, and such a watch only starts again when the application restarts.

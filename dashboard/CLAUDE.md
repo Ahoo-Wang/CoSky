@@ -4,15 +4,18 @@ Guidance for working on the CoSky dashboard, the React frontend the server hosts
 
 ## Commands
 
+Requires Node 22.12+ (or ^20.19.0) and pnpm 10 (`packageManager` in `package.json`).
+
 ```bash
 cd dashboard
 pnpm install
 pnpm dev            # http://localhost:5173, with /v1 proxied to a server on :8080 (or $COSKY_API_URL)
-pnpm lint           # eslint --fix
+pnpm lint           # eslint . --fix
 pnpm build          # tsc -b && vite build
+pnpm preview        # preview the production build locally
 pnpm test:unit      # Playwright unit tests (tests/unit)
 pnpm test:ui        # Playwright end-to-end tests of the production build against the mock API (tests/ui/mock-api.ts)
-pnpm test:ui:real   # The hosted page against a real server: see playwright.real.config.ts
+pnpm test:ui:real   # The hosted page against a real server (COSKY_REAL_URL, COSKY_REAL_TOKEN): see playwright.real.config.ts
 pnpm test:coverage  # enforces 80% statements/functions/lines, 75% branches
 pnpm generate       # regenerate src/generated from ../api/build/openapi/cosky.yaml (./gradlew :api:generateOpenApi)
 ```
@@ -39,11 +42,11 @@ Nothing assumes the site root, so that the same `dist/` works at `/` and under a
 | Path | Contents |
 |---|---|
 | `src/generated/` | Generated API clients and types. Never edit by hand; run `pnpm generate`. |
-| `src/services/` | `fetcher.ts` (token, expiry, timeout), `clients.ts` (client instances), `resources.ts` (typed operations and complete models) and `watch.ts` (following changes). Pages use `resources.ts`: proto3 JSON leaves empty fields out, while the generated types call everything required. |
-| `src/security/`, `src/components/security/` | The token of this tab (`session.ts`), sign-in with OIDC and PKCE (`oidc.ts`), `ProtectedRoute`. |
+| `src/services/` | `fetcher.ts` (token, expiry, timeout), `clients.ts` (client instances), `resources.ts` (typed operations and complete models), `revisions.ts` (tracks latest write revisions per namespace for `minRevision`), and `watch.ts` (following changes). Pages use `resources.ts`: proto3 JSON leaves empty fields out, while the generated types call everything required. |
+| `src/security/`, `src/components/security/` | The token of this tab (`session.ts`), sign-in with OIDC and PKCE (`oidc.ts`), refresh-token renewal (`renewal.ts`), `ProtectedRoute`, `NewToken`, `NoPermissions`. |
 | `src/contexts/` | Who is signed in (`useMe`), namespaces, current namespace, and the detail drawer (`useDrawer`). |
 | `src/hooks/useWatchRefresh.ts`, `useRowReads.ts` | Reads a page again when its objects change, along with the rows it has expanded. Use one stream per page: browsers allow few connections per server over HTTP/1.1. |
-| `src/components/ui/` | shadcn/ui primitives plus shared controls (`confirm-button`, `multi-select`, `options-select`, `data-table`). |
+| `src/components/ui/` | shadcn/ui primitives plus shared controls (`confirm-button`, `definition-list`, `multi-select`, `options-select`, `data-table`). |
 | `src/components/layout/` | Application shell: `AuthenticatedLayout` composes `Sidebar`, `CommandSearch`, `AccountMenu`, `CurrentNamespaceSelector`; menu entries live in `navigation.ts`. |
 | `src/lib/actions.ts` | `runAction` and `failureMessage`: toast outcomes with the server's reason. |
 | `src/pages/<area>/` | One folder per route, lazy-loaded from `AppRoutes.tsx`. |

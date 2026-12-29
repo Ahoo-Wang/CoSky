@@ -5,7 +5,7 @@ description: The data model, how changes travel, and what happens when parts of 
 
 # Architecture
 
-This page explains how CoSky works and what it guarantees. The [design document](https://github.com/Ahoo-Wang/CoSky/blob/main/docs/architecture-redesign.md) has the reasoning behind each decision.
+For engineers evaluating CoSky or operating it at scale: this page explains how CoSky works, what it guarantees, and what happens when parts of the system fail. The [design document](https://github.com/Ahoo-Wang/CoSky/blob/main/docs/architecture-redesign.md) has the reasoning behind each decision.
 
 ```mermaid
 graph TB
@@ -35,7 +35,7 @@ Global kinds live in the reserved namespace `_system`.
 ## A write
 
 1. The server validates the request and checks permission.
-2. One Lua script, atomically: compares the expected revision if asked, gives the namespace its next revision, stores the object, and appends the change to the namespace's log, a Redis Stream.
+2. One Lua script, atomically: compares the expected revision if asked, checks the lease if attached, gives the namespace its next revision, stores the object, appends the change to the namespace's log (a Redis Stream), and publishes a hint for followers.
 3. The write is acknowledged.
 
 Writing what is already there changes nothing, and creates no revision.
@@ -56,9 +56,9 @@ Every 5 minutes, a replica also compares its view with the store. Any difference
 - **Delivery**: exactly once within a stream. Across reconnections at least once, and the client drops what it already applied.
 - **Resuming**: a client that reconnects to any replica continues from the revision it saw.
 - **Reads** are from a local view, so they can be slightly stale. Propagation was [measured](./performance.md) at under 200 ms to 5,000 connections.
-- **Writes** go to the primary, and are atomic. `minRevision` lets a REST caller read its own write from any replica.
+- **Writes** go to the primary, and are atomic. `minRevision` lets a caller (over gRPC or REST) read its own write from any replica.
 
-As a safety net, a client also starts over from a fresh snapshot every 30 minutes or so.
+As a safety net, a client also starts over from a fresh snapshot every 30 minutes or so. The Java/Kotlin client's default gRPC channel runs over Netty NIO on two shared daemon event loops rather than epoll, avoiding epoll event-loop spin seen on Linux/IPVS when a server goes away.
 
 ## Leases
 
@@ -84,11 +84,11 @@ Redis replication is asynchronous, so a failover can lose recent writes, and rev
 | A lease that no longer exists | The client registers everything again |
 | The periodic comparison with the store | The epoch is replaced, so all of the above follows |
 
-The system returns to a consistent state, but what Redis lost stays lost. It takes an application to restore a Config, from its history or by writing it again.
+The system returns to a consistent state, but what Redis lost stays lost. It takes an application to restore a Config, from its history or by writing it again. If Redis temporarily refuses epoch rotation—such as a newly promoted primary with `min-replicas-to-write` before a replica attaches—replicas keep serving their last view and remember the fork until rotation succeeds, even if revisions grow back in the meantime.
 
 ## When servers are away
 
-An application keeps serving its local view. On restart, it loads the [snapshot](./sdk.md#snapshots) from disk. Without a snapshot and without a server, an import that is not `optional` fails the start, so that an application does not run without its configuration.
+An application keeps serving its local view. On restart, it loads the [snapshot](./sdk.md#snapshots) from disk; each watch waits at most 1 second in total (stopping immediately if the stream ends) for a server answer before falling back to the snapshot, so calls do not stall repeatedly while servers are unreachable. Without a snapshot and without a server, an import that is not `optional` fails the start, so that an application does not run without its configuration.
 
 ## Why a server at all
 

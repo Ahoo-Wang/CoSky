@@ -2,6 +2,7 @@
 
 > 设计依据:[architecture-redesign.md](architecture-redesign.md)(下文 §x 均指该文档章节)。
 > 本文档跟踪**怎么做、做到哪**;设计本身的变更只改设计文档,并在这里记录影响。
+> 状态:CoSky 8.0.0 已于 2026-11-28 GA(当前版本见 [gradle.properties](../gradle.properties));下文保留 8.0 重构里程碑、验证与发版记录,日常贡献与发布流程见 [CONTRIBUTING.md](../CONTRIBUTING.md)。
 
 ---
 

@@ -5,7 +5,7 @@ description: CoSky 8.0 的目标、测量结果，以及没有测量的部分。
 
 # 性能
 
-测量经过真实的 gRPC 和序列化，server 单独运行在一个 JVM 中（JDK 25，紧凑对象头），连接 Redis 7.4 容器。**压测端和 server 共用一台笔记本，走本机回环**，除了[模拟网络](#模拟网络)一节，都没有真实网络，压测端还会和 server 争抢 CPU。这些数字仅供参考，请在自己的硬件上测量。
+面向评估 CoSky 吞吐、延迟、内存占用与故障切换恢复时间的工程师。测量经过真实的 gRPC 和序列化，server 单独运行在一个 JVM 中（JDK 25，紧凑对象头），连接 Redis 7.4 容器。**压测端和 server 共用一台笔记本，走本机回环**，除了[模拟网络](#模拟网络)一节，都没有真实网络，压测端还会和 server 争抢 CPU。这些数字仅供参考，请在自己的硬件上测量。
 
 结果、事件窗口、很多 namespace、故障切换和客户端基准在 8.0.0-rc.3 上重新测量，用的是一台 14 核笔记本（Apple M4 Pro），Docker 运行在 OrbStack 的 Linux 虚拟机里。在同一台笔记本上，8.0.0-rc.1 达到目标的数字与它相同，差别在误差之内。[大 Config](#大-config) 和[模拟网络](#模拟网络)来自 8.0.0-alpha.1 到 8.0.0-beta.1，在一台 10 核笔记本上测量，没有重测。
 
@@ -159,7 +159,7 @@ docker run --rm --network host -v /var/run/docker.sock:/var/run/docker.sock -v "
   ./gradlew :server:test --tests '*LoadMeasurement.the targets*' -Porg.gradle.java.installations.paths=/opt/jdk25
 ```
 
-故障切换的数据来自 [`testing/failover`](https://github.com/Ahoo-Wang/CoSky/tree/main/testing/failover) 中的脚本，它们在 Docker 中启动 Redis 和一个 server，默认使用 `gradle.properties` 中版本的镜像，也可以指定别的镜像：
+故障切换的数据来自 [`testing/failover`](https://github.com/Ahoo-Wang/CoSky/tree/main/testing/failover) 中的脚本，它们在 Docker 中启动 Redis 和一个 server，默认使用 `gradle.properties` 中版本的镜像，也可以指定别的镜像（同一目录还包含 `probe.py`，用于在你自己的环境中测量故障切换）：
 
 ```bash
 testing/failover/cluster/up.sh && testing/failover/cluster/measure.py 8181 kill && testing/failover/cluster/down.sh

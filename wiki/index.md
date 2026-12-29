@@ -37,5 +37,5 @@ features:
     details: ServiceAccount tokens and OIDC, with roles that say who may do what, down to a name prefix. Applications authenticate too, and never touch Redis.
   - title: Light to Run
     icon: 📦
-    details: One image holds the server and the Dashboard. It needs Redis 7 and nothing else, and runs on Docker or Kubernetes.
+    details: One image holds the server and the Dashboard. It needs Redis 7+ (or Valkey 8) and nothing else, and runs on Docker or Kubernetes.
 ---

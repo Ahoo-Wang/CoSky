@@ -36,7 +36,7 @@ Call the consumer, which calls the provider:
 curl localhost:8082/call/World
 ```
 
-Change the Config with the first `curl`, and the next call uses the new greeting without a restart. See who calls whom:
+Change the Config with the first `curl`, and the next call uses the new greeting without a restart. See who calls whom (the server flushes topology every 30 seconds by default, so wait up to half a minute after starting the consumer):
 
 ```bash
 curl localhost:8080/v1/namespaces/default/views/topology
@@ -44,6 +44,8 @@ curl localhost:8080/v1/namespaces/default/views/topology
 
 ## Where to look
 
-- `provider/src/main/resources/application.yaml`: importing a Config with `spring.config.import`.
-- `provider/.../HelloController.kt`: `@RefreshScope` picks up a changed Config.
-- `consumer/.../ConsumerApplication.kt`: `@LoadBalanced` finds instances by service name.
+- [`provider/src/main/resources/application.yaml`](provider/src/main/resources/application.yaml): importing a Config with `spring.config.import`.
+- [`provider/src/main/kotlin/me/ahoo/cosky/examples/provider/HelloController.kt`](provider/src/main/kotlin/me/ahoo/cosky/examples/provider/HelloController.kt): `@RefreshScope` picks up a changed Config.
+- [`consumer/src/main/kotlin/me/ahoo/cosky/examples/consumer/ConsumerApplication.kt`](consumer/src/main/kotlin/me/ahoo/cosky/examples/consumer/ConsumerApplication.kt): `@LoadBalanced` finds instances by service name.
+- [`e2e/src/test/kotlin/me/ahoo/cosky/examples/e2e/ExamplesEndToEndTest.kt`](e2e/src/test/kotlin/me/ahoo/cosky/examples/e2e/ExamplesEndToEndTest.kt): runs these steps as separate processes.
+- [`e2e/src/test/kotlin/me/ahoo/cosky/examples/e2e/SecuredEndToEndTest.kt`](e2e/src/test/kotlin/me/ahoo/cosky/examples/e2e/SecuredEndToEndTest.kt): runs the same examples on Redis with authentication and namespace tokens enabled.

@@ -17,7 +17,8 @@ Docker, `curl`, and Python 3 with nothing but its standard library. The server i
 
 ## Redis Cluster
 
-Three masters and three replicas, with a node timeout of 5 seconds. The servers listen on 8181, 8182, … for HTTP.
+Three masters and three replicas, with a node timeout of 5 seconds. The servers listen on 8181, 8182, … for HTTP and
+9191, 9192, … for gRPC (`up.sh 0` starts only the Redis Cluster).
 
 ```bash
 testing/failover/cluster/up.sh            # one server; up.sh 3 for three, up.sh 1 <image> for another image
@@ -54,8 +55,8 @@ means while it runs, and stop it with Ctrl-C for a summary. Its times are this h
 of Redis and of the servers.
 
 ```bash
-COSKY_TOKEN=<token> testing/failover/probe.py http://cosky.example:8080   # namespace ga-trial, Config probe
+COSKY_TOKEN=<token> testing/failover/probe.py http://cosky.example:8080 [namespace] [config]   # defaults: ga-trial, probe
 ```
 
-The namespace must exist, and the token must be allowed `VERB_PUT` on the Config. The
+The namespace must exist, and when authentication is on, `COSKY_TOKEN` must be allowed `VERB_PUT` on the Config. The
 [GA trial runbook](../../docs/ga-trial.md) (in Chinese) sets one up and lists the drills.

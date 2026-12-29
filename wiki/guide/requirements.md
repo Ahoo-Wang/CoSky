@@ -5,6 +5,8 @@ description: The versions CoSky needs and is tested with.
 
 # Requirements
 
+For operators deploying the CoSky server, developers integrating the client or Spring Boot starter, and contributors building from source: the runtime, infrastructure, and library versions CoSky requires and is tested against.
+
 | Component | Version | Notes |
 |---|---|---|
 | Server | JDK 25 | The image includes it |
@@ -18,7 +20,7 @@ description: The versions CoSky needs and is tested with.
 | Kubernetes | 1.27 or later, with Kustomize | The manifests use `matchLabelKeys` and `unhealthyPodEvictionPolicy`, on by default from 1.27, and meet Pod Security's "restricted" level. CI deploys them to k3s 1.31 for every pull request. |
 | Browser | A current Chrome, Edge, Firefox or Safari | Only Chrome is tested |
 
-Every pull request runs against Redis 7.0, Redis 7.4, Redis 8.12 and Valkey 8, on a single node and a Redis Cluster.
+Every pull request runs against Redis 7.0, Redis 7.4, Redis 8.12 and Valkey 8, on a single node, Sentinel, and a Redis Cluster.
 
 ## Dependencies
 
@@ -28,6 +30,6 @@ Every pull request runs against Redis 7.0, Redis 7.4, Redis 8.12 and Valkey 8, o
 | gRPC | 1.84 |
 | Protobuf | 4.36 |
 | Spring gRPC | 1.1 |
-| Lettuce | 7.5 |
+| Lettuce | 7.8 |
 
 `cosky-bom` manages the versions of the CoSky modules. Spring Boot's and Spring Cloud's own BOMs manage the rest.

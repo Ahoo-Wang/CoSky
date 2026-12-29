@@ -5,7 +5,7 @@ description: The targets of CoSky 8.0, what was measured, and what was not.
 
 # Performance
 
-Measured through real gRPC and serialization, with the server in a JVM of its own on JDK 25 with compact object headers, against a Redis 7.4 container. **Load generator and server shared one laptop, over loopback**, so there was no real network unless [one was emulated](#over-an-emulated-network), and the generator competed with the server for CPU. Treat these as an indication, and measure on your own hardware.
+For engineers evaluating CoSky's throughput, latency, memory footprint, and failover recovery at scale. Measurements ran through real gRPC and serialization, with the server in a JVM of its own on JDK 25 with compact object headers, against a Redis 7.4 container. **Load generator and server shared one laptop, over loopback**, so there was no real network unless [one was emulated](#over-an-emulated-network), and the generator competed with the server for CPU. Treat these as an indication, and measure on your own hardware.
 
 The results, the event window, many namespaces, the failovers and the client's benchmarks were measured again on 8.0.0-rc.3, on a 14-core laptop (Apple M4 Pro) whose Docker runs in OrbStack's Linux VM. On the same laptop, 8.0.0-rc.1 met the targets with the same figures, within the noise. [Large Configs](#large-configs) and [the emulated network](#over-an-emulated-network) come from 8.0.0-alpha.1 to 8.0.0-beta.1, on a 10-core laptop, and were not measured again.
 
@@ -26,7 +26,7 @@ Earlier runs at 20,000 connections sometimes had a tail of 1 to 10 seconds. It c
 
 The figures for 20,000 connections come from a Linux container in the laptop's Docker VM, because on macOS a client runs out of ports at about 16,000 connections. That is what stopped earlier runs at about 15,000. There the server, Redis and the load generator, which receives every one of the 2 million deliveries, share the VM's cores.
 
-Loading the namespace, and propagation to 20,000 connections, took longer than on the earlier laptop: 7 seconds, and 154 to 189 ms. 8.0.0-rc.1, run the same way here, took as long: 11 seconds, and 406 ms. Until rc.3, the load generator logged each frame it received at DEBUG: a million lines a run, on the cores it shares with the server. It now logs warnings only, and 16 writers reached about 21,000 writes a second instead of 15,000.
+Loading the namespace, and propagation to 20,000 connections, took longer than on the earlier laptop (which measured 7 seconds, and 154 to 189 ms). 8.0.0-rc.1, run the same way here, took as long: 11 seconds, and 406 ms. Until rc.3, the load generator logged each frame it received at DEBUG: a million lines a run, on the cores it shares with the server. It now logs warnings only, and 16 writers reached about 21,000 writes a second instead of 15,000.
 
 ## The event window
 
@@ -159,7 +159,7 @@ docker run --rm --network host -v /var/run/docker.sock:/var/run/docker.sock -v "
   ./gradlew :server:test --tests '*LoadMeasurement.the targets*' -Porg.gradle.java.installations.paths=/opt/jdk25
 ```
 
-The failovers come from the scripts in [`testing/failover`](https://github.com/Ahoo-Wang/CoSky/tree/main/testing/failover), which start Redis and a server in Docker, on the image of the version in `gradle.properties` unless given another:
+The failovers come from the scripts in [`testing/failover`](https://github.com/Ahoo-Wang/CoSky/tree/main/testing/failover), which start Redis and a server in Docker, on the image of the version in `gradle.properties` unless given another (the same directory also includes `probe.py` for measuring failovers in your own environment):
 
 ```bash
 testing/failover/cluster/up.sh && testing/failover/cluster/measure.py 8181 kill && testing/failover/cluster/down.sh

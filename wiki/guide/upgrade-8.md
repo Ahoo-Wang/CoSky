@@ -40,7 +40,7 @@ If some services must call each other across generations during a move, run the 
 | Users and roles | By hand, from the report |
 | Audit log and topology | They do not. The audit log stays in 6.x's Redis, and topology rebuilds itself. |
 
-Revisions and timestamps start anew. A Config removed in 6.x has no current version, and does not arrive.
+Revisions and timestamps start anew. With `--history`, 8.0 keeps the newest 20 revisions of each Config. A Config removed in 6.x has no current version, and does not arrive.
 
 ## Getting the tool
 
@@ -65,15 +65,15 @@ export COSKY_TOKEN=<bootstrap token>
 cosky-migrate --source redis://6x-redis:6379 --target http://cosky:8080 --dry-run
 ```
 
-Read `cosky-migration-report.md`:
+Add `--cluster` with comma-separated seed nodes if 6.x runs on a Redis Cluster. Read `cosky-migration-report.md`:
 
 - **Service names to change.** `OrderService` cannot register on 8.0, so change `spring.application.name`.
-- **Namespaces 8.0 cannot name.** `cosky-{default}` goes to `default` and `{dev}` to `dev`, while anything else illegal stops the run. Name it with `--namespace 'Old_Name=new-name'`, or leave it out with `--namespace 'Old_Name='`. A namespace 6.x never listed must be named this way too.
+- **Namespaces 8.0 cannot name.** `cosky-{default}` goes to `default` and `{dev}` to `dev`, while anything else illegal, or two namespaces that would land on the same 8.0 name, stops the run. Name it with `--namespace 'Old_Name=new-name'`, or leave it out with `--namespace 'Old_Name='`. A namespace 6.x never listed must be named this way too.
 - **Configs 8.0 refuses**, such as a name holding `:` or content over 1 MiB.
 
-**3. Rebuild people and permissions.** The report lists every 6.x role with the 8.0 rule each grant corresponds to, and every user with their roles. Create those roles and bindings, and a ServiceAccount with a token for each application. An application without a token cannot do anything on a server with auth on.
+**3. Rebuild people and permissions.** The report lists every 6.x role with the 8.0 rule each grant corresponds to, and every user with their roles. Create those roles and bindings for people. For applications, every namespace on 8.0 comes with a ServiceAccount of its own name, bound to `client` there, whose token its applications share — create the namespaces now (or let step 5 create them during import) and create a token for each namespace's account, or create a per-service ServiceAccount bound to `service` where you need to isolate applications; see [Security](./security.md#a-token-for-an-application). An application without a token cannot do anything on a server with auth on.
 
-**4. Prepare the applications.** Replace the starters, move `bootstrap.yaml` into `application.yaml`, and set the token. The applications run on Spring Boot 4.2 and Spring Cloud 2026.0:
+**4. Prepare the applications.** Replace the starters, move `bootstrap.yaml` into `application.yaml`, and set the token (`cosky.token-file` with a mounted Secret avoids restarts on rotation, or `cosky.token: ${COSKY_TOKEN}`). Keep `cosky.namespace` and `cosky.endpoints` in the same document as `spring.config.import` or in environment variables — see [Settings by profile](./configuration.md#settings-by-profile). The applications run on Spring Boot 4.2 and Spring Cloud 2026.0:
 
 ```yaml
 spring:
@@ -83,11 +83,11 @@ spring:
     import: "cosky:order-service.yaml"
 cosky:
   endpoints: cosky.internal:9090
-  token: ${COSKY_TOKEN}
+  token-file: /etc/cosky/token       # or token: ${COSKY_TOKEN}
   namespace: prod
 ```
 
-**5. Stop writing Configs to 6.x, and import.**
+**5. Stop writing Configs to 6.x, and import.** `--history` also imports the versions 6.x still holds, oldest first, of which 8.0 keeps the newest 20:
 
 ```bash
 cosky-migrate --source redis://6x-redis:6379 --target http://cosky:8080 --history

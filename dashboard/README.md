@@ -4,6 +4,8 @@ React 19 dashboard for CoSky microservice governance. The UI is built with shadc
 
 ## Development
 
+Requires Node 22.12+ (or ^20.19.0) and pnpm 10 (`packageManager` in `package.json`).
+
 ```bash
 pnpm install
 pnpm dev
@@ -23,26 +25,28 @@ pnpm test:ui
 pnpm test:coverage
 ```
 
-`test:ui` runs the Playwright end-to-end suite against an isolated mocked API. It covers authentication, Dashboard, configuration, service instances, namespaces, users, roles, audit logs, and the mobile navigation layout.
+`test:ui` runs the Playwright end-to-end suite against an isolated mocked API (`tests/ui/mock-api.ts`). It covers signing in (token and OIDC), shell and path-prefix proxy behavior, Dashboard overview, configurations, services and instances, namespaces, service accounts, roles, role bindings, and paginated lists.
 
-`test:coverage` generates HTML and LCOV reports in `coverage/` and enforces 80% statements, functions, and lines plus 75% branches.
+`test:coverage` generates HTML, JSON summary, and LCOV reports in `coverage/` and enforces 80% statements, functions, and lines plus 75% branches.
 
-Run the production-contract suite against an isolated CoSky REST API and Redis instance with:
+Run the real-backend suite against the Dashboard hosted by a CoSky server with auth enabled and a bootstrap or admin token:
 
 ```bash
-COSKY_REAL_E2E=1 \
-COSKY_REAL_API_URL=http://127.0.0.1:18080/ \
-COSKY_REAL_USERNAME=cosky \
-COSKY_REAL_PASSWORD='<isolated test password>' \
+COSKY_REAL_URL=http://localhost:8080 \
+COSKY_REAL_TOKEN='<bootstrap or admin token>' \
 pnpm test:ui:real
 ```
 
-The real suite uses unique resource names, exercises every mutation through the UI, and removes the resources it creates.
+The real suite uses unique resource names, exercises mutations through the hosted UI, and removes the resources it creates.
 
 ## API Client Generation
 
-With the REST API running on port 8080:
+Generate the OpenAPI document from the repository root first, then regenerate the TypeScript clients:
 
 ```bash
+# from the repository root
+./gradlew :api:generateOpenApi
+
+# from dashboard/
 pnpm generate
 ```

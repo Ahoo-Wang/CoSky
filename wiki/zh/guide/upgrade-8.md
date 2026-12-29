@@ -40,7 +40,7 @@ CoSky 8.0 是一套新系统，6.x 的任何东西都不会自动延续。6.x �
 | 用户和角色 | 按报告手工重建 |
 | 审计日志和拓扑 | 不迁移。审计日志留在 6.x 的 Redis 中，拓扑会自行重建。 |
 
-revision 和时间戳重新开始。在 6.x 中已删除的 Config 没有当前版本，不会迁移。
+revision 和时间戳重新开始。使用 `--history` 时，8.0 为每个 Config 保留最新的 20 个 revision。在 6.x 中已删除的 Config 没有当前版本，不会迁移。
 
 ## 获取工具
 
@@ -56,7 +56,7 @@ revision 和时间戳重新开始。在 6.x 中已删除的 Config 没有当前�
 
 ## 切换步骤
 
-**1. 启动 8.0。** 如果 6.x 的 Redis 满足[需求](./requirements.md)，可以共用：两者的键不重叠。
+**1. 启动 8.0。** 如果 6.x 的 Redis 满足[环境要求](./requirements.md)，可以共用：两者的键不重叠。
 
 **2. 在 6.x 仍运行时演练。** 这会读取两边，不写入任何内容，并生成一份报告：
 
@@ -65,15 +65,15 @@ export COSKY_TOKEN=<bootstrap token>
 cosky-migrate --source redis://6x-redis:6379 --target http://cosky:8080 --dry-run
 ```
 
-阅读 `cosky-migration-report.md`：
+如果 6.x 使用 Redis Cluster，加上 `--cluster` 并用逗号分隔种子节点。阅读 `cosky-migration-report.md`：
 
 - **要改名的服务。** `OrderService` 无法在 8.0 上注册，请修改 `spring.application.name`。
-- **8.0 无法命名的 namespace。** `cosky-{default}` 对应 `default`，`{dev}` 对应 `dev`，其他不合法的名称会让运行停止。用 `--namespace 'Old_Name=new-name'` 指定名称，或用 `--namespace 'Old_Name='` 排除。6.x 从未登记过的 namespace 也要这样指定。
+- **8.0 无法命名的 namespace。** `cosky-{default}` 对应 `default`，`{dev}` 对应 `dev`，其他不合法的名称，或两个会落到同一个 8.0 名称上的 namespace，都会让运行停止。用 `--namespace 'Old_Name=new-name'` 指定名称，或用 `--namespace 'Old_Name='` 排除。6.x 从未登记过的 namespace 也要这样指定。
 - **8.0 拒绝的 Config**，比如名称中带 `:` 或内容超过 1 MiB。
 
-**3. 重建人员和权限。** 报告列出每个 6.x 角色及其每条授权对应的 8.0 规则，以及每个用户和他们的角色。创建这些角色和绑定，并为每个应用创建一个带 token 的 ServiceAccount。在开启认证的 server 上，没有 token 的应用什么也做不了。
+**3. 重建人员和权限。** 报告列出每个 6.x 角色及其每条授权对应的 8.0 规则，以及每个用户和他们的角色，请为人员重建这些角色和绑定。应用一侧，8.0 的每个 namespace 都自带一个同名 ServiceAccount 并绑定了该 namespace 的 `client` 角色，应用共用它的 token 即可——可以先创建这些 namespace（或在第 5 步导入时由工具创建），再为每个 namespace 自带账号创建 token；只有在需要按应用隔离时才为单个服务建绑定 `service` 的 ServiceAccount，见[安全](./security.md#给应用的-token)。在开启认证的 server 上，没有 token 的应用什么也做不了。
 
-**4. 准备应用。** 替换 starter，把 `bootstrap.yaml` 的内容移到 `application.yaml`，并设置 token。应用运行在 Spring Boot 4.2 和 Spring Cloud 2026.0 上：
+**4. 准备应用。** 替换 starter，把 `bootstrap.yaml` 的内容移到 `application.yaml`，并设置 token（推荐用挂载 Secret 的 `cosky.token-file` 以便轮换时不重启，或使用 `cosky.token: ${COSKY_TOKEN}`）。请把 `cosky.namespace` 和 `cosky.endpoints` 放在与 `spring.config.import` 同一个文档中，或通过环境变量设置，见[按 profile 设置](./configuration.md#按-profile-设置)。应用运行在 Spring Boot 4.2 和 Spring Cloud 2026.0 上：
 
 ```yaml
 spring:
@@ -83,11 +83,11 @@ spring:
     import: "cosky:order-service.yaml"
 cosky:
   endpoints: cosky.internal:9090
-  token: ${COSKY_TOKEN}
+  token-file: /etc/cosky/token       # 或 token: ${COSKY_TOKEN}
   namespace: prod
 ```
 
-**5. 停止向 6.x 写入 Config，然后导入。**
+**5. 停止向 6.x 写入 Config，然后导入。** `--history` 还会按从旧到新的顺序导入 6.x 仍保留的历史版本，8.0 保留最新的 20 个：
 
 ```bash
 cosky-migrate --source redis://6x-redis:6379 --target http://cosky:8080 --history

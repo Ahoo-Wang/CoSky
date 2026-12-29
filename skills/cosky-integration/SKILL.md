@@ -48,7 +48,7 @@ cosky:
 
 - **Keep `cosky.*` in the document that imports.** An import connects with what is known of `cosky.*` when its document is read, before Spring knows the active profiles. Settings in `application-prod.yaml` do not reach an import in `application.yaml`, and an application whose profile document changes `cosky.namespace` or `cosky.endpoints` after a shared import loaded does not start. Put the import into each profile's document beside its settings, or set them in the environment (`COSKY_ENDPOINTS`, `COSKY_NAMESPACE`, …).
 - **`optional:` or not.** Without it, the start fails when the Config cannot be loaded, which is right for a Config the service cannot run without. With it, the application starts without the Config and picks it up once it exists.
-- **Several Configs:** `"optional:cosky:order-service.yaml,cosky:shared/datasource.yaml"`. YAML and JSON Configs become properties; a TEXT Config becomes one property named after it.
+- **Several Configs:** `"optional:cosky:order-service.yaml,cosky:shared/datasource.yaml"`. YAML, JSON and properties Configs become properties; a TEXT Config becomes one property named after it.
 - **Service names** are DNS-style: lowercase letters, digits, `-` and `.`, up to 63 characters. `OrderService` is refused.
 
 Every starter setting, with defaults, is in [Configuration Properties](https://cosky.ahoo.me/guide/properties#spring-boot-starter).
@@ -63,7 +63,7 @@ With auth on, which is the default, an application without a token, or with one 
 | Telling applications apart, revoking one alone, or keeping a service from registering other names | A ServiceAccount named like the service, bound to the built-in role `service`: reads like `client`, and writes only the Instances of its own service. |
 | Less still, such as only its own Configs | A role of your own. See [Security](https://cosky.ahoo.me/guide/security#a-token-for-an-application). |
 
-An admin creates the token once, and it is shown once. Either open the Dashboard's **Namespaces** page and click **Connect** on the namespace's row, then **Create token**; or run, with an admin token in `COSKY_TOKEN`:
+An admin creates the token once, and it is shown once. Either open the Dashboard's **Namespace** page and click **Connect** on the namespace's row, then **Create token**; or run, with an admin token in `COSKY_TOKEN`:
 
 ```bash
 curl -X POST http://<server>:8080/v1/serviceaccounts/<namespace>/tokens \
@@ -102,7 +102,7 @@ With `spring-cloud-context` on the classpath, a change to an imported Config ref
 
 To read a Config by name in code rather than as properties, inject the `CoSkyClient` bean the starter provides: `client.namespace("prod").configs.load("dictionary.json")` reads it once, and `.watch(...)` follows changes.
 
-Config content is not encrypted on the server or in the snapshots clients keep under `~/.cosky`. Use `cosky.snapshot.include-config: false` where that matters, and keep real secrets elsewhere.
+Config content is not encrypted on the server or in the snapshots clients keep under `~/.cosky`. Use `cosky.snapshot.include-config: false` where that matters, and keep real secrets elsewhere. In containers without a writable home directory, snapshots turn off automatically with one INFO log (`Snapshots are off`); mount a writable volume and set `cosky.snapshot.dir` (`COSKY_SNAPSHOT_DIR`) only if you want snapshots to survive restarts.
 
 ## Registering and finding services
 
@@ -112,7 +112,7 @@ Config content is not encrypted on the server or in the snapshots clients keep u
 - `cosky.registry.weight: 0` keeps an instance registered but out of rotation.
 - `spring.cloud.service-registry.auto-registration.enabled: false` stops registering.
 
-Without Spring, `me.ahoo.cosky:cosky-client` does the same from Kotlin or Java: `CoSkyClient(CoSkyClientOptions(listOf("host:9090")) { tokenFile = Path.of("/etc/cosky/token") })`, then `client.namespace("prod")`. See [Using the SDK](https://cosky.ahoo.me/guide/sdk).
+Without Spring, `me.ahoo.cosky:cosky-client` does the same from Kotlin: `CoSkyClient(CoSkyClientOptions(listOf("host:9090")) { tokenFile = Path.of("/etc/cosky/token") })`, then `client.namespace("prod")` (Java applications without Kotlin use the Spring Boot starter). See [Using the SDK](https://cosky.ahoo.me/guide/sdk).
 
 ## Check it works
 
@@ -127,6 +127,7 @@ Do not call it done until these hold, or until you have told the user which you 
 |---|---|
 | `UNAUTHENTICATED` at start | No token, the `token-file` path wrong or empty, or the token revoked |
 | `PERMISSION_DENIED` at start | The token belongs to another namespace's account; `cosky.namespace` differs from the namespace the account is for; or a `service`-role account registers under another name |
+| `Config ... was loaded from ..., while cosky.namespace and cosky.endpoints now say ...` at start | `spring.config.import` is in a shared document while a profile document overrides `cosky.namespace` or `cosky.endpoints`. Move `spring.config.import` into each profile's document, or set `COSKY_NAMESPACE` and `COSKY_ENDPOINTS` in the environment |
 | Namespace not found | The namespace was never created. Create it: `PUT /v1/namespaces/<name>` with `{"namespace":{}}` |
 | A call by service name fails with 503, on a Mac | The JDK took the macOS system proxy, and Spring Boot 4.2's `WebClient` follows it. Start with `-Dhttp.nonProxyHosts='*'`, or hosts the client can read such as `10.*\|*.internal` |
 | `MacOSDnsServerAddressStreamProvider` error on Apple silicon | Add `runtimeOnly("io.netty:netty-resolver-dns-native-macos::osx-aarch_64")` |

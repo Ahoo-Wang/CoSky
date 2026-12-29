@@ -1,6 +1,8 @@
 <doc title="Overview" path="guide/index.md">
 # Overview
 
+For engineers evaluating or getting started with CoSky: this page explains what CoSky does, how it works, when it fits, and where to go next.
+
 CoSky provides **configuration management** and **service discovery** for microservices. A small server sits in front of **Redis**, and applications talk only to that server. Redis is the one piece of infrastructure it needs.
 
 ## How it works
@@ -54,11 +56,12 @@ graph LR
 | Serve Spring properties | [Configuration](./configuration.md) |
 | Register and find services | [Service Discovery](./service-discovery.md) |
 | Use it without Spring | [Using the SDK](./sdk.md) |
-| Run it in production | [Deployment](./deployment.md), [Security](./security.md), [Backup and Restore](./backup.md) |
+| Run it in production | [Deployment](./deployment.md), [Security](./security.md), [Dashboard](./dashboard.md), [Backup and Restore](./backup.md) |
 | Find out what is wrong | [Troubleshooting](./troubleshooting.md) |
 | Move to a later 8.x release | [Upgrading](./upgrading.md) |
 | Move from CoSky 6.x | [Moving from 6.x](./upgrade-8.md) |
-| Look up a property or an endpoint | [Configuration Properties](./properties.md), [REST API](./rest-api.md) |
+| Look up a property, endpoint or version | [Configuration Properties](./properties.md), [REST API](./rest-api.md), [Requirements](./requirements.md) |
+| Understand the codebase | [Internals](./internals.md) |
 </doc>
 
 <doc title="Getting Started" path="guide/getting-started.md">
@@ -68,7 +71,7 @@ graph LR
 8.0 is a new system, which applications on 6.x cannot see: [Moving from 6.x](./upgrade-8.md) explains the cutover. `ahoowang/cosky:latest` is 8.0, so a 6.x deployment names its version, such as `6.2.0`. The documentation of 6.x is in the [`v6` branch](https://github.com/Ahoo-Wang/CoSky/tree/v6/wiki/guide).
 :::
 
-This takes a server in development mode and a Spring Boot 4 application. [Requirements](./requirements.md) lists the versions.
+For developers trying CoSky for the first time: this guide walks through starting a local server in development mode, serving a live-refreshing Config to a Spring Boot 4 application, and calling it by service name from another application. [Requirements](./requirements.md) lists the supported versions.
 
 ## 1. Start a server
 
@@ -138,10 +141,11 @@ It answers `Bonjour, World`. Write the Config again with another greeting, and t
 
 ## 5. Find it from another application
 
-A second application calls the provider by its service name. It takes the same dependencies, and `spring-cloud-starter-loadbalancer`:
+A second application calls the provider by its service name. It takes the same dependencies, plus `spring-cloud-starter-loadbalancer` (and `kotlinx-coroutines-reactor` for the `suspend` handler below):
 
 ```kotlin
 implementation("org.springframework.cloud:spring-cloud-starter-loadbalancer")
+implementation("org.jetbrains.kotlinx:kotlinx-coroutines-reactor")
 ```
 
 ```yaml
@@ -190,7 +194,7 @@ runtimeOnly("io.netty:netty-resolver-dns-native-macos::osx-aarch_64")
 
 ## 6. Look around
 
-Open the [Dashboard](./dashboard.md) at <http://localhost:8080>. Instances show up under **Service**, with **Leased** next to them, and the topology on the first page shows who calls whom. The server records the topology every 30 seconds ([`cosky.view.topology-flush-interval`](./properties.md)), so the consumer shows up there, and here, up to half a minute after it starts:
+Open the [Dashboard](./dashboard.md) at <http://localhost:8080>. Instances show up under **Service**, with **Leased** next to them, and the topology on the first page shows who calls whom. The server records the topology every 30 seconds ([`cosky.view.topology-flush-interval`](./properties.md#watch-and-reads)), so the consumer shows up there, and here, up to half a minute after it starts:
 
 ```bash
 curl localhost:8080/v1/namespaces/default/views/topology
@@ -198,7 +202,7 @@ curl localhost:8080/v1/namespaces/default/views/topology
 
 ## See it run
 
-The repository holds this as a working example. `examples/README.md` walks through it:
+The repository holds this as a working example. [`examples/README.md`](https://github.com/Ahoo-Wang/CoSky/blob/main/examples/README.md) walks through it:
 
 ```bash
 ./gradlew :server:run --args='--dev'
@@ -222,12 +226,14 @@ The repository holds this as a working example. `examples/README.md` walks throu
 <doc title="Configuration" path="guide/configuration.md">
 # Configuration
 
+For application developers loading Spring Boot properties from CoSky and operators managing them: this page covers Config rules, `spring.config.import`, live refresh, revisions, rollback, and zip import and export.
+
 A **Config** is a named document in a namespace: a name, a format and its content, up to 1 MiB.
 
 | Field | Rules |
 |---|---|
-| Name | Letters, digits, `.`, `_`, `-` and `/`, up to 253 characters. `shared/datasource.yaml` is one name. |
-| Format | `YAML`, `JSON`, `PROPERTIES` or `TEXT`, declared with the Config. Only importing a zip file guesses it, from the file extension. |
+| Name | Letters, digits, `.`, `_`, `-` and `/`, up to 253 characters, with no leading or trailing `/`, no `//`, and no `.` or `..` segments. `shared/datasource.yaml` is one name. |
+| Format | `YAML`, `JSON`, `PROPERTIES` or `TEXT`, declared with the Config. Only importing a zip file guesses it for new Configs, from the file extension (`.yaml`/`.yml`, `.json`, `.properties`, otherwise `TEXT`); overwriting an existing Config keeps its format and labels. |
 | Content | UTF-8. The server keeps its SHA-256, which you can compare and cannot set. |
 
 ## Loading into Spring
@@ -245,7 +251,7 @@ cosky:
 - Only `default` exists at first. Create any other namespace before using it: `curl -X PUT localhost:8080/v1/namespaces/prod -H "Authorization: Bearer $COSKY_TOKEN" -H 'Content-Type: application/json' -d '{"namespace":{}}'`.
 - `cosky:` without `optional:` fails the start when the Config cannot be loaded, including when no server can be reached and no snapshot holds it. When the server refuses, the start fails at once, and the log says why.
 - YAML and JSON are parsed as YAML, and properties as properties. A TEXT Config becomes one property named after the Config.
-- `cosky.config.load-timeout` (5 seconds) limits how long an import waits for the server.
+- [`cosky.config.load-timeout`](./properties.md#spring-boot-starter) (5 seconds) limits how long an import waits for the server. See [Configuration Properties](./properties.md#spring-boot-starter) for every starter setting.
 - An import connects with what is known of `cosky.*` when its document is read, so keep these settings in the same document or in the environment. See [Settings by profile](#settings-by-profile).
 
 ### Settings by profile
@@ -312,13 +318,15 @@ A `/` in a name is encoded as `%2F` in the path, because a name is one path segm
 Each Config keeps its last 20 revisions, newest first:
 
 ```bash
-curl localhost:8080/v1/namespaces/prod/configs/app.yaml/history
+curl localhost:8080/v1/namespaces/prod/configs/app.yaml/history \
+  -H "Authorization: Bearer $COSKY_TOKEN"
 ```
 
 Rolling back writes the content of an earlier revision as a new one, so the history only grows:
 
 ```bash
 curl -X POST localhost:8080/v1/namespaces/prod/configs/app.yaml:rollback \
+  -H "Authorization: Bearer $COSKY_TOKEN" \
   -H 'Content-Type: application/json' -d '{"toRevision":"41"}'
 ```
 
@@ -326,17 +334,20 @@ A deleted Config keeps its history until it is created again or its namespace is
 
 ## Import and export
 
-A zip file moves many Configs at once. Each entry path is a Config name, and its extension decides the format.
+A zip file moves many Configs at once. Each entry path is a Config name, and its extension decides the format for new Configs.
 
 ```bash
-curl -o configs.zip localhost:8080/v1/namespaces/prod/configs:export
+curl -o configs.zip localhost:8080/v1/namespaces/prod/configs:export \
+  -H "Authorization: Bearer $COSKY_TOKEN"
 ```
 
 ```bash
-curl -X POST localhost:8080/v1/namespaces/staging/configs:import --data-binary @configs.zip
+curl -X POST localhost:8080/v1/namespaces/staging/configs:import \
+  -H "Authorization: Bearer $COSKY_TOKEN" \
+  --data-binary @configs.zip
 ```
 
-An import overwrites Configs of the same name, and holds at most 10,000 entries. A directory in the archive is skipped, and must be empty.
+An import overwrites Configs of the same name (keeping their existing format and labels), holds at most 10,000 entries, and is capped at the [archive size limit](./properties.md#fixed-limits) (64 MiB). A directory in the archive is skipped, and must be empty.
 
 ## Keeping secrets
 
@@ -345,6 +356,8 @@ Config content is not encrypted, on the server or in the [snapshots](./sdk.md#sn
 
 <doc title="Service Discovery" path="guide/service-discovery.md">
 # Service Discovery
+
+For Spring Boot and application developers registering services and calling peers: this page explains how instances register under leases, how discovery and load balancing work, and what happens during failures.
 
 An **Instance** is one running copy of a service: a service name, an endpoint, a weight and metadata. A service is simply the group of Instances that share a name.
 
@@ -364,10 +377,10 @@ cosky:
       zone: az1
 ```
 
-- The service is `spring.application.name`, which must be a DNS-style name: lowercase letters, digits, `-` and `.`, up to 63 characters. `OrderService` is refused.
+- The service is `spring.application.name`, which must be a DNS-style name: lowercase letters, digits, `-` and `.`, starting and ending with a letter or digit, up to 63 characters. `OrderService` is refused.
 - A listener of Spring Cloud's `InstancePreRegisteredEvent` may add to the registration's metadata, as with Spring Cloud's other registries; what it adds is registered, and is registered again after a lost lease, while `cosky.registry.metadata` stays as configured.
 - A separate management port is not registered.
-- `spring.cloud.service-registry.auto-registration.enabled: false` turns registering off.
+- `spring.cloud.service-registry.auto-registration.enabled: false` turns registering off. See [Configuration Properties](./properties.md#spring-boot-starter) for every registry and discovery setting.
 
 ## Leases
 
@@ -400,6 +413,7 @@ An Instance without a lease stays until someone deletes it. Use this for somethi
 
 ```bash
 curl -X PUT localhost:8080/v1/namespaces/prod/instances/orders-db \
+  -H "Authorization: Bearer $COSKY_TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"instance":{"service":"orders-db","endpoint":{"scheme":"tcp","host":"10.0.0.5","port":3306}}}'
 ```
@@ -408,7 +422,7 @@ The Dashboard marks each instance **Leased** or **Fixed**. Nothing checks whethe
 
 ## Moving an instance to another service
 
-An instance stays in the service it was created in. A write with another service is refused with `INVALID_ARGUMENT` (HTTP 400): delete the instance, then create it again. The default instance name holds the service, so this only comes up with a name of your own. An application registering under such a name for a new service is refused until the old registration is gone, which takes at most its lease's TTL if the old process did not stop cleanly.
+An instance stays in the service it was created in. A write with another service is refused with `INVALID_ARGUMENT` (HTTP 400): delete the instance, then create it again. The default instance name holds the service, so this only comes up with a name of your own. An application registering under such a name for a new service is refused until the old registration is gone, which takes up to four thirds of its lease's TTL (40 seconds by default) if the old process did not stop cleanly.
 
 ## When things fail
 
@@ -420,20 +434,20 @@ CoSky favours keeping a stale instance over dropping a live one, and callers are
 | Restart while the server is away | The view comes back from the [snapshot](./sdk.md#snapshots) on disk. |
 | Server or network was down for longer than the TTL | The reaper waits 30 seconds after recovering, so that live clients can renew rather than be removed. |
 | A Redis Cluster shard fails while the others answer | Namespaces on the others are reaped as usual. Those on the failed shard are reaped 30 seconds after it last failed, once their clients could renew. Calls to a shard fail at once while the server's connection to it is down, and once the cluster has marked it as failed. A master that hangs with its connections open, its process stuck or its host gone, makes each call wait out the [command timeout](./properties.md#store) of 5 seconds until then, which takes the cluster's node timeout, 15 seconds by default: meanwhile reaping waits everywhere, as the reaper cannot tell it from the whole store hanging. |
-| More than half of a namespace's leases expire at once | Reaping pauses, as this looks like a partition. It resumes when the share falls, or after 5 minutes regardless. |
+| More than half of a namespace's leases expire at once (with at least 10 leases in the namespace by default) | Reaping pauses, as this looks like a partition. It resumes when the share falls, or after 5 minutes regardless. |
 | Redis fails over and loses recent writes | Every replica notices the revision going backwards, and clients start over from a fresh snapshot. Writes that were lost stay lost. |
 
-These all have settings under [`cosky.lease`](./properties.md#server). A process that really crashed during such a pause stays listed for up to 5 minutes longer.
+These all have settings under [`cosky.lease`](./properties.md#leases). A process that really crashed during such a pause stays listed for up to 5 minutes longer.
 
 ## Who calls whom
 
-A client that watches a service counts as consuming it. The topology on the [Dashboard](./dashboard.md) and at `/views/topology` shows these edges, under the name in `spring.application.name`, or the signed-in subject without one. They expire 90 seconds after the last replica saw the watch, so a stopped consumer disappears by itself.
+A client that watches a service counts as consuming it. The topology on the [Dashboard](./dashboard.md) and at [`/v1/namespaces/{ns}/views/topology`](./rest-api.md#views) shows these edges, under the name in `spring.application.name`, or the signed-in subject without one. They expire 90 seconds after the last replica saw the watch, so a stopped consumer disappears by itself.
 </doc>
 
 <doc title="Using the SDK" path="guide/sdk.md">
 # Using the SDK
 
-`cosky-client` is a coroutine client with no dependency on Spring or Redis. The starter is built on it. It needs JDK 21 or later.
+For Kotlin developers integrating CoSky without Spring, and engineers connecting from other languages: `cosky-client` is a coroutine client with no dependency on Spring or Redis. The starter is built on it. It needs JDK 21 or later.
 
 ```kotlin
 implementation("me.ahoo.cosky:cosky-client:8.0.2")
@@ -467,6 +481,10 @@ current.collect { apply(it?.config?.content) }
 ## Finding instances
 
 ```kotlin
+// Once, waiting for the first view.
+val current: List<Resource> = prod.instances.load("payment")
+
+// Always current, from memory.
 val instances: StateFlow<List<Resource>> = prod.instances.watch("payment")
 val services: Set<String> = prod.instances.services()
 
@@ -474,7 +492,7 @@ val balancer = prod.loadBalancer("payment")
 val chosen: Resource? = balancer.choose()
 ```
 
-`choose()` picks at random in proportion to weight, allocates nothing and does not suspend. It returns `null` when no instance can be chosen.
+`choose()` picks at random in proportion to weight, allocates nothing and does not suspend. It returns `null` when no instance can be chosen. `RoundRobinLoadBalancer(instances)` is also available when you want round-robin across instances with positive weight.
 
 ## Registering
 
@@ -529,7 +547,7 @@ Reconnecting backs off from 100 ms to 10 seconds with jitter, moving through the
 
 ## Snapshots
 
-The client writes its views to `~/.cosky` (`snapshotDir`, or `cosky.snapshot.dir` with the starter) and starts from them after a restart, in `DEGRADED`, until it reaches a server. A `load` from a snapshot waits up to a second for the server to answer, so that a server that is there wins over a snapshot that is out of date, or from another server at the same address; where no server answers, it reads the snapshot at once. This helps a process restarting on the same disk. In Kubernetes it takes a persistent volume. Where the default directory cannot be written, as for a container user without a home, snapshots are off, which the client says once at info level.
+The client writes its views to `~/.cosky` (`snapshotDir`, or `cosky.snapshot.dir` with the starter) and starts from them after a restart, in `DEGRADED`, until it reaches a server. Each watch waits up to a second in total for the server to answer (stopping sooner if the stream fails), so that a server that is there wins over a snapshot that is out of date, or from another server at the same address; once that wait ends, `load` reads the snapshot at once. This helps a process restarting on the same disk. In Kubernetes it takes a persistent volume. Where the default directory cannot be written, as for a container user without a home, snapshots are off, which the client says once at info level; an explicitly set `snapshotDir` that cannot be written logs a warning once and keeps serving from memory.
 
 Snapshots are not encrypted. The directory is `0700` and the files `0600`; a file system without POSIX permissions, as on Windows, gives them those of the directory they are in, which in the user's home are the user's own. `snapshotIncludeConfig = false` keeps Config contents off the disk, and `snapshotDir = null` turns snapshots off.
 
@@ -559,13 +577,13 @@ resources.put(putRequest { resource = /* ... */ })
 
 ## Other languages
 
-Nothing in the client is privileged: everything goes through the public protocol. The protos are in `api/src/main/proto`, and `./gradlew :api:generateOpenApi` writes the OpenAPI document to `api/build/openapi/cosky.yaml`. A conforming client has to follow what the [design](https://github.com/Ahoo-Wang/CoSky/blob/main/docs/architecture-redesign.md) says about Watch positions and lease renewal, and `conformance-test` holds the suite the Kotlin client passes.
+Nothing in the client is privileged: everything goes through the public protocol. The protos are in [`api/src/main/proto`](https://github.com/Ahoo-Wang/CoSky/tree/main/api/src/main/proto), and `./gradlew :api:generateOpenApi` writes the OpenAPI document to `api/build/openapi/cosky.yaml`. A conforming client has to follow what the [design](https://github.com/Ahoo-Wang/CoSky/blob/main/docs/architecture-redesign.md) says about Watch positions and lease renewal, and [`testing/conformance-test`](https://github.com/Ahoo-Wang/CoSky/tree/main/testing/conformance-test) holds the suite the Kotlin client passes.
 </doc>
 
 <doc title="Deployment" path="guide/deployment.md">
 # Deployment
 
-The server is one image, `ahoowang/cosky` (also `ghcr.io/ahoo-wang/cosky`), holding the Dashboard too. Run at least two replicas: they share nothing but Redis, and clients move between them by themselves.
+This page is for operators running the CoSky server in production on Docker or Kubernetes. The server ships as one image, `ahoowang/cosky` (also `ghcr.io/ahoo-wang/cosky`), holding the Dashboard too. Run at least two replicas: they share nothing but Redis, and clients move between them by themselves.
 
 | Port | Serves |
 |---|---|
@@ -574,7 +592,7 @@ The server is one image, `ahoowang/cosky` (also `ghcr.io/ahoo-wang/cosky`), hold
 
 ## Redis
 
-CoSky needs **Redis 7.0 or later, or Valkey 8**, with `maxmemory-policy noeviction`. The server checks both at start and refuses to run otherwise, because an eviction would silently lose objects and Watch history. It works on a single node, Sentinel or a Cluster, and each namespace stays in one slot.
+CoSky needs **Redis 7.0 or later, or Valkey 8**, with `maxmemory-policy noeviction` (see [Requirements](./requirements.md) for the full tested matrix). The server checks both at start and refuses to run otherwise, because an eviction would silently lose objects and Watch history. It works on a single node, Sentinel or a Cluster, and each namespace stays in one slot.
 
 Everything that lasts is in Redis. Turn its AOF on, keep its data on a disk that outlives the container, and set `min-replicas-to-write 1` on a primary with replicas. [Backup and Restore](./backup.md) says why, how to back it up, and what happens when Redis loses writes or everything.
 
@@ -648,7 +666,7 @@ docker run -d --name cosky --network cosky -p 8080:8080 -p 9090:9090 -p 127.0.0.
 
 ## Kubernetes
 
-The repository holds [Kustomize](https://kustomize.io) manifests: a Deployment of three replicas, a Service and a PodDisruptionBudget.
+The repository holds [Kustomize](https://kustomize.io) manifests (for Kubernetes 1.27 or later; see [Requirements](./requirements.md)): a Deployment of three replicas, a Service and a PodDisruptionBudget.
 
 ```bash
 kubectl create secret generic cosky-redis --from-literal=uri=redis://redis:6379
@@ -664,7 +682,7 @@ kubectl apply -k k8s/base
 
 For a Redis Cluster, apply `k8s/overlays/redis-cluster` instead. Your own overlay of a few lines can set the namespace, the image tag or the resources: that one shows the shape.
 
-Each replica requests half a CPU, with no CPU limit, and 2 GiB of memory, which is also its memory limit, as [Sizing](#sizing) explains: change both memory values together. Replicas spread across nodes where they can, and the comments in the manifests say why each setting is there.
+Each replica requests half a CPU, with no CPU limit, and 2 GiB of memory, which is also its memory limit, as [Sizing](#sizing) explains: change both memory values together. Pods meet Kubernetes Pod Security's `restricted` level (`runAsNonRoot`, user and group `999`, `readOnlyRootFilesystem`, `allowPrivilegeEscalation: false`, all capabilities dropped, `RuntimeDefault` seccomp, no ServiceAccount token mounted, `enableServiceLinks: false`, and a 64 MiB `emptyDir` mounted at `/tmp` for JVM performance data and Netty native libraries). Replicas spread across nodes where they can, and the comments in the manifests say why each setting is there.
 
 Probes use `/actuator/health/liveness` and `/actuator/health/readiness`, on [Actuator's own port](#actuator-on-its-own-port). A replica reports ready once it has loaded the namespaces, which for 50,000 instances and 10,000 Configs [took 3.5 to 4.2 seconds](./performance.md).
 
@@ -672,7 +690,7 @@ A replica stays ready while Redis is away, on purpose. Redis is shared, so a fai
 
 ## Rolling updates
 
-[Upgrading](./upgrading.md) says in what order to upgrade servers and applications. In Kubernetes a stopping replica first waits 5 seconds, for the Service to stop sending it connections. Then it ends its streams, after up to 5 seconds, and clients reconnect to another one and resume where they were. If they fell out of the Watch window meanwhile, they read a fresh snapshot, which costs a little more and loses nothing. `cosky_watch_gone_total` shows whether this happens, and `cosky.watch.window` is the setting to raise if it does, along with `cosky.watch.window-bytes` if your Configs are large.
+[Upgrading](./upgrading.md) says in what order to upgrade servers and applications. In Kubernetes a stopping replica first waits 5 seconds (`preStop`), for the Service to stop sending it connections. Then it ends its gRPC and REST streams, giving each phase up to 5 seconds (within `terminationGracePeriodSeconds: 25`), and clients reconnect to another replica and resume where they were. If they fell out of the Watch window meanwhile, they read a fresh snapshot, which costs a little more and loses nothing. `cosky_watch_gone_total` shows whether this happens, and `cosky.watch.window` is the setting to raise if it does, along with `cosky.watch.window-bytes` if your Configs are large.
 
 Clients keep their connection, so after a rolling update or a scale-out the replicas that started last have few of them. Each replica ends a connection after about 30 minutes, give or take a tenth, and gives its streams 5 seconds, so clients spread out again: they reconnect through the Service, which is all the endpoint an application needs, and resume where they were. `spring.grpc.server.keepalive.connection.max-age` sets this, and `grace-period` under it the 5 seconds.
 
@@ -707,7 +725,7 @@ A namespace's series go when it is deleted.
 
 **Traces** cover gRPC and HTTP at a 10% sample. To export them, set `management.opentelemetry.tracing.export.otlp.endpoint`, such as `http://collector:4318/v1/traces`.
 
-**Audit**: every write and every authentication failure is one JSON line in the log. Collect those with the rest of your logs. See [Security](./security.md#audit).
+**Audit**: every write and every authentication failure is one JSON line on the `cosky.audit` logger. Collect those with the rest of your logs. See [Security](./security.md#audit).
 
 ## Sizing
 
@@ -722,7 +740,7 @@ Large Configs need their own thought, because what is kept for resuming includes
 <doc title="Security" path="guide/security.md">
 # Security
 
-Every call goes through the server and is checked there, including what applications do. Nothing but the server touches Redis, so protect Redis and its credentials as you would the data itself.
+This page is for operators configuring authentication, roles, TLS, and audit logging on the CoSky server. Every call goes through the server and is checked there, including what applications do. Nothing but the server touches Redis, so protect Redis and its credentials as you would the data itself.
 
 ## Who is calling
 
@@ -733,7 +751,7 @@ Every call goes through the server and is checked there, including what applicat
 
 A token goes in `Authorization: Bearer`, over gRPC and HTTP alike. The server keeps only its SHA-256, and shows the plaintext once, when creating it.
 
-An account holds at most two tokens, which allows rotating without a gap: create the second, move the programs over, revoke the first. Revoking takes effect at once, including on open streams.
+An account holds at most two valid tokens, which allows rotating without a gap: create the second, move the programs over, revoke the first. Expired tokens are cleared when a new one is created, so they do not block rotation. Revoking takes effect at once, including on open streams.
 
 ### The first token
 
@@ -744,7 +762,7 @@ export COSKY_BOOTSTRAP_TOKEN="cosky_$(openssl rand -hex 8)_$(openssl rand -hex 1
 ```
 
 - **Strong enough.** The secret, after the second `_`, takes at least 22 letters and digits, about 128 bits; the command above gives 32 hex digits. With auth on, the server checks the token at every start, used or not, and refuses to start with a shorter one or one of another shape, without printing it.
-- **Read only while no role binding exists:** on the first start, and again when Redis loses everything, as [Backup and Restore](./backup.md#when-redis-loses-everything) explains. Otherwise another value does nothing.
+- **Read only while no user-created RoleBinding exists:** on the first start, and again when Redis loses everything, as [Backup and Restore](./backup.md#when-redis-loses-everything) explains. The bindings the server makes for namespaces do not count. Otherwise another value does nothing.
 - **After revoking it,** set the variable or Secret to a new token nobody has used, kept as a break-glass, or remove it. Left as it is, a Redis that loses its data makes the revoked token the admin again. Removed, nobody can sign in after such a loss until you set one and restart.
 - Without it, a server with no role binding starts and logs a warning, and nobody can sign in.
 
@@ -770,7 +788,7 @@ cosky:
 
 The server checks signature, issuer, audience and expiry against the provider's keys. `sub` becomes the `USER` name, and the `groups` claim (see `groups-claim`) the `GROUP` names. The token's audience must be `audience`, or the client when that is not set.
 
-The Dashboard signs in through the authorization code flow with PKCE, so register `cosky-dashboard` as a public client, with the Dashboard's address as its redirect URI and as the address to return to after signing out. The provider must allow that origin to call its token endpoint, and browsers and the server must reach the issuer at the same address. `GET /v1/auth/config` gives the page these public values before anyone has signed in, and holds nothing else.
+The Dashboard signs in through the authorization code flow with PKCE, so register `cosky-dashboard` as a public client, with the Dashboard's address as its redirect URI and as the address to return to after signing out. The provider must allow that origin to call its token endpoint, and browsers and the server must reach the issuer at the same address. `GET /v1/auth/config` gives the page these public values (`issuer`, `clientId`, `scopes`) before anyone has signed in when both `issuer` and `client-id` are set, and holds nothing else.
 
 `scopes` defaults to `openid` and `profile`. Add a scope only if your provider has it, because it refuses a request for one it does not know. Some providers ask for one to send groups, and some for `offline_access` to give a refresh token.
 
@@ -805,7 +823,7 @@ A **Role** holds rules, and a **RoleBinding** gives a role to subjects in some n
 
 ### A token for an application
 
-Every namespace comes with a ServiceAccount of its own name, bound to `client` there. The applications of a namespace share its token and need nothing else. Create the token once, in the Dashboard under **Security** with **Create token** on the account named like the namespace, or with an admin's token in `COSKY_TOKEN`:
+Every namespace comes with a ServiceAccount of its own name, bound to `client` there. The applications of a namespace share its token and need nothing else. Create the token once: in the Dashboard under **Namespace** with **Connect** → **Create token** (or under **Security → Service Account** with **New token** on the account named like the namespace), or with an admin's token in `COSKY_TOKEN`:
 
 ```bash
 curl -X POST localhost:8080/v1/serviceaccounts/prod/tokens \
@@ -865,7 +883,8 @@ Your own roles look like this:
 - Writing Roles, RoleBindings and ServiceAccounts still lets someone take access away from others, and give anyone what they hold themselves: grant it to those who manage access.
 - `GET` includes lists, and only what the rule allows shows up in them.
 - A lease belongs to whoever took it, so one account cannot attach its instances to another's lease.
-- A change to a role reaches open Watch streams: one that lost permission is canceled.
+- A change to a role reaches open Watch streams: one that lost permission is canceled, and one whose allowed names changed starts over with a new snapshot.
+- On REST, a write the caller has no permission for is refused before the request body is read, and still leaves an audit line.
 
 `GET /v1/me` shows who the server thinks you are, and your effective rules.
 
@@ -919,14 +938,15 @@ management:
 
 ## Audit
 
-Each write and each failed sign-in is one JSON line in the log, with the time, subject, verb, kind, namespace, name, revision, outcome and remote address. Config contents and tokens never appear. The server keeps no audit data of its own: collect the lines with your log system, which also decides how long they stay.
+Each write (including one refused for lack of permission, before the body is read on REST) and each failed sign-in is one JSON line on the `cosky.audit` logger, with the fields `time`, `subject`, `verb`, `kind`, `namespace`, `name`, `revision`, `result` and `remote` (omitting fields that do not apply). Config contents and tokens never appear. The server keeps no audit data of its own: collect the lines with your log system, which also decides how long they stay.
 
 ## What is not protected
 
 - Config contents are not encrypted, in Redis or in client [snapshots](./sdk.md#snapshots).
 - Anyone who can reach Redis can read and change everything, past all of the above. Give the server a Redis user of its own, over TLS where others share the network: see [Deployment](./deployment.md#credentials-and-tls).
 - Instance metadata is visible to anyone allowed to read the instance.
-- The REST API's document, `/v3/api-docs`, and Swagger UI, `/swagger-ui.html`, need no token; calls made from it do. `springdoc.api-docs.enabled=false` turns both off.
+- `GET /v1/auth/config` needs no token: it returns only the public OIDC client settings (`issuer`, `clientId`, `scopes`) when both `issuer` and `client-id` are set, and an empty object otherwise.
+- The REST API's document, `/v3/api-docs`, and Swagger UI, `/swagger-ui.html`, need no token; calls made from it do. `springdoc.api-docs.enabled=false` turns both off; `springdoc.swagger-ui.enabled=false` turns off Swagger UI only.
 - `/actuator/health`, `/actuator/info` and `/actuator/prometheus` need no token, and the metrics name your namespaces. They are on port 8080 unless moved: give them [a port of their own](./deployment.md#actuator-on-its-own-port) that only the probes and Prometheus reach, as `k8s/base` does.
 - gRPC health on port 9090 needs no token. gRPC reflection is off, and `spring.grpc.server.reflection.enabled` turns it on.
 </doc>
@@ -934,13 +954,13 @@ Each write and each failed sign-in is one JSON line in the log, with the time, s
 <doc title="Dashboard" path="guide/dashboard.md">
 # Dashboard
 
-The server hosts the Dashboard at `/`, on port 8080, and a reverse proxy can serve it under a path of its own ([Behind a reverse proxy](#behind-a-reverse-proxy)). It uses only the public [REST API](./rest-api.md), so it can do nothing you could not do with `curl`, and your [roles](./security.md#who-may-do-what) apply to it. A refused action shows the server's reason.
+This page is for operators and developers using CoSky's web console to manage Configs, services, namespaces, and access rules. The server hosts the Dashboard at `/`, on port 8080, and a reverse proxy can serve it under a path of its own ([Behind a reverse proxy](#behind-a-reverse-proxy)). It uses only the public [REST API](./rest-api.md), so it can do nothing you could not do with `curl`, and your [roles](./security.md#who-may-do-what) apply to it. A refused action shows the server's reason.
 
 ![Dashboard](/dashboard-dashboard.png)
 
 ## Signing in
 
-Paste a ServiceAccount token, or use the OIDC button when the server [offers one](./security.md#oidc). The token stays in that browser tab, and goes when the tab closes. A server with `cosky.auth.enabled: false` asks for nothing.
+Paste a ServiceAccount token, or use the OIDC button when the server [offers one](./security.md#oidc). The token (and any OIDC refresh token) stays in that browser tab, and goes when the tab closes. Someone signed in with no roles yet sees their `sub` and groups, to pass on to an administrator. A server with `cosky.auth.enabled: false` asks for nothing.
 
 ## Pages
 
@@ -951,7 +971,7 @@ The namespace selector in the header decides what every page shows.
 | **Dashboard** | Counts of services, instances, Configs and namespaces, and the topology of who watches whom |
 | **Configuration** | Create, edit, delete, import and export Configs; compare any revision with the current one, and roll back |
 | **Service** | Services and their instances, leased or fixed; add, edit and delete instances |
-| **Namespace** | Create and delete namespaces. Only an empty one can be deleted, and not the one selected. |
+| **Namespace** | Create and delete namespaces, and open **Connect** for ready-to-copy application settings and a token for the namespace's own ServiceAccount. Only an empty namespace can be deleted, and not the one selected. |
 | **Service Account** | Accounts and their tokens. A new token shows once, so copy it then. |
 | **Role** and **Role Binding** | Who may do what, and where |
 
@@ -961,7 +981,7 @@ A list shows 10 rows a page. **Rows per page**, under the list, shows 20, 50 or 
 
 ## Staying current
 
-The Configuration and Service pages follow changes as they happen, over a server-sent event stream, without a reload. A stream that breaks or goes silent is opened again. The first page reads its counts every 30 seconds, so that it does not hold a connection of its own: browsers allow few per server over HTTP/1.1.
+The Configuration, Service and Namespace pages follow changes as they happen, over a server-sent event stream, without a reload. A stream that breaks or stays silent for 30 seconds is opened again. The first page reads its counts, topology and namespaces every 30 seconds, so that it does not hold a connection of its own: browsers allow few per server over HTTP/1.1.
 
 ## Editing safely
 
@@ -990,7 +1010,7 @@ location /cosky/ {
 }
 ```
 
-To serve the files of `dashboard/dist` from somewhere else instead, serve them at the path, and pass on only `/cosky/v1/` to the server's `/v1/`, unbuffered: the page expects the API next to it, on its own origin, since the server has no CORS.
+To serve the files of `dashboard/dist` from somewhere else instead, serve them at the path, and pass on only `/cosky/v1/` to the server's `/v1/`, unbuffered: the page expects the API next to it, on its own origin, since the server has no CORS. The header shows the page's host as the environment name by default; if you build `dashboard/dist` yourself, set `VITE_ENVIRONMENT_NAME` at build time to display a custom name instead.
 </doc>
 
 <doc title="Backup and Restore" path="guide/backup.md">
@@ -1009,8 +1029,8 @@ All of CoSky's keys begin with `cosky:`, and each namespace's keys share the has
 | Each namespace's change log | Up to `cosky.watch.window` entries and `cosky.watch.window-bytes`. Clients resume from it. |
 | Each namespace's revision and epoch | What a client's position means, as [Architecture](./architecture.md#when-redis-loses-writes) explains |
 | Leases, with their expiry, TTL and owner | The instances attached to one go when it expires |
-| The topology | Written again by every replica every 30 seconds |
-| The reaper's lock | Held for seconds |
+| The topology | Written again by every replica every 30 seconds (`cosky.view.topology-flush-interval`), and expires after three intervals unless refreshed |
+| The reaper's lock | Held for seconds (`cosky.lease.lock-ttl`, 15 seconds by default) |
 
 Tokens are kept as their SHA-256 only, so a backup holds none that could be used. It does hold Config contents as they are, unencrypted: protect backups as you protect Redis.
 
@@ -1185,7 +1205,7 @@ The four reasons of 503 mean the same to a client: try another replica, or try l
 
 ## Calls refused for their token
 
-`cosky_auth_failures_total{reason}` counts them. Each is also a line in the [audit log](./security.md#audit), with the result `UNAUTHENTICATED` and the caller's address in `remote`.
+`cosky_auth_failures_total{reason}` counts them. Each is also a line in the [audit log](./security.md#audit), with the caller's address in `remote` and `result` set to `UNAUTHENTICATED` for `missing` and `invalid`, or `UNAVAILABLE` for `unavailable`.
 
 | Reason | Means | Do |
 |---|---|---|
@@ -1193,7 +1213,7 @@ The four reasons of 503 mean the same to a client: try another replica, or try l
 | `invalid` | A token that is malformed, unknown, revoked or expired, or an ID token the OIDC checks refuse | Usually a token revoked or rotated while still in use. |
 | `unavailable` | It could not be decided: the access rules are loading, or the identity provider is out of reach | It comes with an outage, which `REPLICA_NOT_READY` on `_system` or `IDENTITY_PROVIDER_UNAVAILABLE` shows. |
 
-An application whose token is refused does not start. It ends with `CoSky refused to register service <name> in namespace <namespace>: UNAUTHENTICATED`. One whose token is revoked while it runs loses its streams, and stays `DEGRADED`.
+An application whose token is refused does not start. It ends with `CoSky refused to load Config <name> of namespace <namespace>: UNAUTHENTICATED` (when importing a required Config) or `CoSky refused to register service <name> in namespace <namespace>: UNAUTHENTICATED`. One whose token is revoked while it runs loses its streams, and stays `DEGRADED`.
 
 `PERMISSION_DENIED` (403) is not counted there: the token is valid, and its roles do not allow the call. `GET /v1/me` with that token shows the rules it has.
 
@@ -1211,7 +1231,7 @@ The client backs off up to 10 seconds between attempts. A server with [TLS](./se
 
 ## An application starts with old values
 
-The client keeps a [snapshot](./sdk.md#snapshots) of what it watches in `~/.cosky`, and starts from it, `DEGRADED`, until it reaches a server. A read waits up to a second for the server to answer, so it serves what its last run saw only while no server answers, or one answers slower than that: a Config's old content, or an old list of instances. An empty list fails a call by that service's name. Once connected, it follows the server, and a refresh replaces the old values.
+The client keeps a [snapshot](./sdk.md#snapshots) of what it watches in `~/.cosky`, and starts from it, `DEGRADED`, until it reaches a server. Each watch waits up to a second in all for the server to answer (stopping sooner if the stream fails), so it serves what its last run saw only while no server answers, or one answers slower than that: a Config's old content, or an old list of instances. An empty list fails a call by that service's name. Once connected, it follows the server, and a refresh replaces the old values.
 
 Snapshots are kept per set of endpoints and token. So a development server at the same address as the one before, such as `localhost:9090`, finds the applications starting from what the earlier one served, though it kept nothing. To start clean, delete `~/.cosky`, or set `cosky.snapshot.enabled=false`.
 
@@ -1250,7 +1270,7 @@ If the processes really are gone, as on nodes that failed, reaping starts again 
 
 ## cosky_reaper_failures_total rises
 
-The store failed on that namespace while the reaper was reaping or checking it. The reaper goes on with the other namespaces, and this one waits out a grace of its own. The log says `The store failed on namespace <namespace>; it waits out a grace, and the others go on.`, and later `The store answers on namespace <namespace> again`.
+The store failed on that namespace while the reaper was reaping or reconciling it. The reaper goes on with the other namespaces, and this one waits out a grace of its own. The log says `The store failed on namespace <namespace>; it waits out a grace, and the others go on.` (or `Could not reconcile namespace <namespace>; going on with the others.` during reconciliation), and later `The store answers on namespace <namespace> again; it is reaped once its grace is over.`.
 
 On a Redis Cluster, look at the shard that holds the namespace, and its failover. [Service Discovery](./service-discovery.md#when-things-fail) says how a shard's failure affects reaping. When the store fails as a whole, the log says `A reaper tick failed.` instead.
 
@@ -1312,6 +1332,14 @@ During a rolling update, replicas of both releases share Redis and serve clients
 
 While it runs, `cosky_watch_gone_total` shows clients that had to read a fresh snapshot instead of resuming, and [Troubleshooting](./troubleshooting.md#clients-start-over-cosky-watch-gone-total-rises) says what to do if it rises.
 
+## Notable changes in 8.0.x
+
+Within 8.0.x, servers and applications roll independently and the data in Redis stays compatible. Two patch releases brought visible behavior changes worth checking before upgrading:
+
+- **8.0.1 — NIO client transport by default:** the client's gRPC channel runs over Java's NIO instead of epoll, fixing the Linux CPU spin when a server goes away ([Troubleshooting](./troubleshooting.md#applications-spend-a-core-after-the-server-goes-away)). Applications that added `-Dio.grpc.netty.shaded.io.netty.transport.noNative=true` only for CoSky can drop it.
+- **8.0.2 — Misconfigured Spring profiles fail fast:** an application that puts `spring.config.import` in a shared YAML document while overriding `cosky.namespace` or `cosky.endpoints` in a profile document now refuses to start instead of silently loading Configs from another environment, and late settings in `application-<profile>.yaml` log a warning ([Configuration](./configuration.md#settings-by-profile)).
+- **8.0.2 — Stricter REST writes and namespace-account tokens:** unauthorized write calls (Put, rollback, import, token creation) are refused with `403` before reading the request body instead of returning `400` on an invalid body; non-archive JSON request bodies are capped at 200,000 JSON tokens (`VIOLATION_CODE_TOO_MANY`), and directory entries in imported Config archives must be empty. The server preserves its `cosky.namespace` and `cosky.generation` labels on ServiceAccounts and RoleBindings, and creating a token for a namespace's built-in account checks the server-granted `client` role in that namespace even while reconciliation restores a deleted or replaced binding ([Security](./security.md#a-token-for-an-application)).
+
 ## From an 8.0 beta to rc.1
 
 rc.1 settled what the promise keeps, so it changed more than a beta did. The data in Redis is unchanged: upgrade the servers in place, then the applications, in one window. A beta application and an rc.1 server, or the reverse, end a watch whose position is gone in ways the other does not know, and such a watch only starts again when the application restarts.
@@ -1369,7 +1397,7 @@ If some services must call each other across generations during a move, run the 
 | Users and roles | By hand, from the report |
 | Audit log and topology | They do not. The audit log stays in 6.x's Redis, and topology rebuilds itself. |
 
-Revisions and timestamps start anew. A Config removed in 6.x has no current version, and does not arrive.
+Revisions and timestamps start anew. With `--history`, 8.0 keeps the newest 20 revisions of each Config. A Config removed in 6.x has no current version, and does not arrive.
 
 ## Getting the tool
 
@@ -1394,15 +1422,15 @@ export COSKY_TOKEN=<bootstrap token>
 cosky-migrate --source redis://6x-redis:6379 --target http://cosky:8080 --dry-run
 ```
 
-Read `cosky-migration-report.md`:
+Add `--cluster` with comma-separated seed nodes if 6.x runs on a Redis Cluster. Read `cosky-migration-report.md`:
 
 - **Service names to change.** `OrderService` cannot register on 8.0, so change `spring.application.name`.
-- **Namespaces 8.0 cannot name.** `cosky-{default}` goes to `default` and `{dev}` to `dev`, while anything else illegal stops the run. Name it with `--namespace 'Old_Name=new-name'`, or leave it out with `--namespace 'Old_Name='`. A namespace 6.x never listed must be named this way too.
+- **Namespaces 8.0 cannot name.** `cosky-{default}` goes to `default` and `{dev}` to `dev`, while anything else illegal, or two namespaces that would land on the same 8.0 name, stops the run. Name it with `--namespace 'Old_Name=new-name'`, or leave it out with `--namespace 'Old_Name='`. A namespace 6.x never listed must be named this way too.
 - **Configs 8.0 refuses**, such as a name holding `:` or content over 1 MiB.
 
-**3. Rebuild people and permissions.** The report lists every 6.x role with the 8.0 rule each grant corresponds to, and every user with their roles. Create those roles and bindings, and a ServiceAccount with a token for each application. An application without a token cannot do anything on a server with auth on.
+**3. Rebuild people and permissions.** The report lists every 6.x role with the 8.0 rule each grant corresponds to, and every user with their roles. Create those roles and bindings for people. For applications, every namespace on 8.0 comes with a ServiceAccount of its own name, bound to `client` there, whose token its applications share — create the namespaces now (or let step 5 create them during import) and create a token for each namespace's account, or create a per-service ServiceAccount bound to `service` where you need to isolate applications; see [Security](./security.md#a-token-for-an-application). An application without a token cannot do anything on a server with auth on.
 
-**4. Prepare the applications.** Replace the starters, move `bootstrap.yaml` into `application.yaml`, and set the token. The applications run on Spring Boot 4.2 and Spring Cloud 2026.0:
+**4. Prepare the applications.** Replace the starters, move `bootstrap.yaml` into `application.yaml`, and set the token (`cosky.token-file` with a mounted Secret avoids restarts on rotation, or `cosky.token: ${COSKY_TOKEN}`). Keep `cosky.namespace` and `cosky.endpoints` in the same document as `spring.config.import` or in environment variables — see [Settings by profile](./configuration.md#settings-by-profile). The applications run on Spring Boot 4.2 and Spring Cloud 2026.0:
 
 ```yaml
 spring:
@@ -1412,11 +1440,11 @@ spring:
     import: "cosky:order-service.yaml"
 cosky:
   endpoints: cosky.internal:9090
-  token: ${COSKY_TOKEN}
+  token-file: /etc/cosky/token       # or token: ${COSKY_TOKEN}
   namespace: prod
 ```
 
-**5. Stop writing Configs to 6.x, and import.**
+**5. Stop writing Configs to 6.x, and import.** `--history` also imports the versions 6.x still holds, oldest first, of which 8.0 keeps the newest 20:
 
 ```bash
 cosky-migrate --source redis://6x-redis:6379 --target http://cosky:8080 --history
@@ -1442,7 +1470,7 @@ Until you stop 6.x, going back is deploying the applications on 6.x again. Nothi
 <doc title="Configuration Properties" path="guide/properties.md">
 # Configuration Properties
 
-A duration takes a unit, such as `500ms`, `30s` or `5m`. Without one it is in seconds, on the server and in the starter alike, so `COSKY_LEASE_REAPER_GRACE=30` is 30 seconds. Both ship Spring Boot's configuration metadata, so an IDE completes and explains the `cosky.*` properties below.
+Reference for every configuration property of the CoSky server and the Spring Boot starter, along with fixed protocol limits. A duration takes a unit, such as `500ms`, `30s` or `5m`. Without one it is in seconds, on the server and in the starter alike, so `COSKY_LEASE_REAPER_GRACE=30` is 30 seconds. Both ship Spring Boot's configuration metadata, so an IDE completes and explains the `cosky.*` properties below.
 
 ## Server
 
@@ -1450,8 +1478,9 @@ Set these in `application.yaml`, as arguments, or as environment variables: `cos
 
 A value that cannot work stops the start, with a message that names the property and the value:
 
-- a duration, count or size of 0 or less. `reaper-grace` and `protection-max-duration` may be 0, which turns the grace or the pause off, as may `protection-min-leases`;
-- a `protection-threshold` outside 0 to 1;
+- an unknown `cosky.store.type` (only `redis` and `memory` are valid), or a malformed or weak `cosky.auth.bootstrap-token`;
+- a duration, count or size of 0 or less. `reaper-grace` and `protection-max-duration` may be 0, which turns the grace or the pause off, as may `protection-min-leases`, which leaves no namespace too small for the pause;
+- a `protection-threshold` outside 0 to 1 (`1` turns mass-expiry protection off);
 - a `lock-ttl` no longer than `reaper-interval`: the lock would lapse between two renewals, and leadership change hands.
 
 Keys the server does not know are ignored, such as `COSKY_SERVICE_HOST` and `COSKY_PORT`, which Kubernetes sets for a Service named `cosky`.
@@ -1470,7 +1499,7 @@ Keys the server does not know are ignored, such as `COSKY_SERVICE_HOST` and `COS
 | Property | Default | Meaning |
 |---|---|---|
 | `cosky.auth.enabled` | `true` | Off, everyone may do everything. Only for development: on Redis the server logs an error at start, and `cosky_auth_enabled` is 0. |
-| `cosky.auth.bootstrap-token` | `$COSKY_BOOTSTRAP_TOKEN` | Becomes the `admin` ServiceAccount while no role binding exists. Its secret takes at least 22 letters and digits, see [Security](./security.md#the-first-token) |
+| `cosky.auth.bootstrap-token` | `$COSKY_BOOTSTRAP_TOKEN` | Becomes the `admin` ServiceAccount while no RoleBinding exists (the server's own namespace bindings do not count). Its secret takes at least 22 letters and digits, see [Security](./security.md#the-first-token) |
 | `cosky.auth.namespace-accounts` | `true` | Gives every namespace a ServiceAccount of its own name, bound to `client` there, whose token its applications share |
 | `cosky.auth.oidc.issuer` | — | Turns OIDC on, together with `client-id` |
 | `cosky.auth.oidc.client-id` | — | The Dashboard's client |
@@ -1509,8 +1538,11 @@ Keys the server does not know are ignored, such as `COSKY_SERVICE_HOST` and `COS
 | `server.port` | `8080` | REST, Dashboard and Actuator |
 | `management.server.port` | `server.port` | Actuator on [a port of its own](./deployment.md#actuator-on-its-own-port), as in `k8s/base` |
 | `spring.grpc.server.port` | `9090` | gRPC |
+| `spring.grpc.server.reflection.enabled` | `false` | Off by default, because gRPC reflection answers without a token |
 | `server.ssl.bundle`, `spring.grpc.server.ssl.bundle` | — | [TLS](./security.md#tls) |
+| `spring.lifecycle.timeout-per-shutdown-phase` | `5s` | How long open REST watches get on graceful shutdown |
 | `spring.grpc.server.shutdown.grace-period` | `5s` | How long open streams get on shutdown |
+| `spring.grpc.server.keepalive.permit.time` | `10s` | Minimum interval allowed between client keepalive pings (clients ping every 15s) |
 | `spring.grpc.server.keepalive.connection.max-age` | `30m` | A client connection is ended after this, give or take a tenth, so that clients [spread over the replicas again](./deployment.md#rolling-updates) |
 | `spring.grpc.server.keepalive.connection.grace-period` | `5s` | How long the streams of such a connection get |
 | `management.tracing.sampling.probability` | `0.1` | Share of requests traced |
@@ -1530,9 +1562,10 @@ These cannot be set in 8.0.
 | Labels | 32 entries; keys up to 63 characters, values up to 253 |
 | Description | 1024 characters |
 | Tokens per ServiceAccount | 2 |
+| Rule names | 64 entries per rule |
 | One message | 2 MiB; larger results come in pages or parts |
 | One page of a list | 500 by default, 1000 at most |
-| A REST request's body | 12 MiB, what the largest object takes in JSON with every character escaped; an archive to import 64 MiB |
+| A REST request's body | 12 MiB (and 200,000 JSON tokens), what the largest object takes in JSON with every character escaped; an archive to import 64 MiB and 10,000 Configs |
 
 ## Spring Boot starter
 
@@ -1542,7 +1575,7 @@ These cannot be set in 8.0.
 | `cosky.endpoints` | `localhost:9090` | Servers to try in turn |
 | `cosky.token` | — | Sent on every call. A blank one counts as none, so `${COSKY_TOKEN:}` can stand beside `cosky.token-file`. |
 | `cosky.token-file` | — | A file holding the token instead, such as a mounted secret. Read again once it changes, so a rotated token needs no restart. |
-| `cosky.namespace` | `default` | |
+| `cosky.namespace` | `default` | Namespace for importing Configs, discovering services, and registering this application |
 | `cosky.tls.enabled` | `false` | Connect over TLS |
 | `cosky.tls.trusted-certificates` | — | A PEM file to trust, for a private CA. The JVM's trust store decides otherwise. |
 | `cosky.snapshot.enabled` | `true` | Keep views on disk |
@@ -1550,7 +1583,7 @@ These cannot be set in 8.0.
 | `cosky.snapshot.include-config` | `true` | Snapshots are not encrypted, so false keeps Config contents off the disk |
 | `cosky.registry.enabled` | `true` | Register this application |
 | `cosky.registry.weight` | `1` | `0` takes no traffic |
-| `cosky.registry.metadata` | — | |
+| `cosky.registry.metadata` | — | Key-value metadata attached to this application's registered instance |
 | `cosky.discovery.enabled` | `true` | `DiscoveryClient` and LoadBalancer |
 | `cosky.discovery.load-timeout` | `5s` | How long the first read of a service waits |
 | `cosky.config.load-timeout` | `5s` | How long importing a Config waits |
@@ -1559,13 +1592,13 @@ These cannot be set in 8.0.
 
 The service name is `spring.application.name`. `spring.cloud.service-registry.auto-registration.enabled: false` also stops registering.
 
-An application's own bean takes the place of the starter's: one named `coskyHealthIndicator`, or one of type `CoSkyDiscoveryClient`, `CoSkyReactiveDiscoveryClient`, `CoSkyServiceRegistry` or `CoSkyAutoServiceRegistration`.
+An application's own bean takes the place of the starter's: one named `coskyHealthIndicator` (or `coskyHealthContributor`), or one of type `CoSkyDiscoveryClient`, `CoSkyReactiveDiscoveryClient`, `CoSkyServiceRegistry` or `CoSkyAutoServiceRegistration`.
 </doc>
 
 <doc title="REST API" path="guide/rest-api.md">
 # REST API
 
-The management API, on port 8080. Its OpenAPI 3.1 document has the same schemas as gRPC, since both come from one set of protos. A server serves it at `/v3/api-docs` (`/v3/api-docs.yaml` as YAML), and shows it in Swagger UI at `/swagger-ui.html`, where **Authorize** takes a token. `./gradlew :api:generateOpenApi` writes it to `api/build/openapi/cosky.yaml`, with the item schema of the Watch's event stream as well, which the server's copy leaves out.
+For operators, automation scripts, and non-JVM clients managing CoSky over HTTP: the management API runs on port 8080. Its OpenAPI 3.1 document has the same schemas as gRPC, since both come from one set of protos. A server serves it at `/v3/api-docs` (`/v3/api-docs.yaml` as YAML), and shows it in Swagger UI at `/swagger-ui.html`, where **Authorize** takes a token. `./gradlew :api:generateOpenApi` writes it to `api/build/openapi/cosky.yaml`, with the item schema of the Watch's event stream as well, which the server's copy leaves out.
 
 ## Conventions
 
@@ -1598,15 +1631,15 @@ The management API, on port 8080. Its OpenAPI 3.1 document has the same schemas 
 
 A write whose condition fails answers `409` `REVISION_CONFLICT`, not the `412` of RFC 9110, as Kubernetes does: it is a conflict of revisions, with the same reason and the same detail as over gRPC.
 
-`GET` and `PUT` return the revision as `ETag`. A `PUT` of what is already there answers `{"changed": false}` and creates no revision; its `revision` and `ETag` are those the object has, good for the next `If-Match`. A `DELETE` of what is not there answers `deleted` false, with the namespace's revision. Either answer's `revision` is good for `minRevision`.
+`GET`, `PUT`, and `:rollback` return the revision as `ETag`. A `PUT` of what is already there creates no revision (`changed` is `false`, omitted in proto3 JSON); its `revision` and `ETag` are those the object already has, good for the next `If-Match`. A `DELETE` of what is not there has `deleted` `false` (omitted in proto3 JSON), with the namespace's revision. Either answer's `revision` is good for `minRevision`.
 
 **Lists** come in pages: pass `nextPageToken` as `pageToken` until it is empty. `pageSize` is 500 by default and 1000 at most, and a page can hold fewer when the objects are large. The response's `revision` and `epoch` let you start a Watch from where the list ended.
 
 **Reading your own writes**: a replica may be slightly behind. `?minRevision=42` waits until it has reached that revision, and answers `504` after 3 seconds.
 
-**Violations** in a `400` name the field as gRPC does, by its proto path in the request: a parameter or header by the field it sets (`pageSize` is `page_size`, `labelSelector` is `label_selector`, `minRevision` is `min_revision`, `If-Match` and `If-None-Match` are `expected_revision`, `toRevision` is `to_revision`, `expiresAt` is `expires_at`, the Watch's `kind` is `create.kind`), and a body by the field it carries: `resource` for a `PUT`, and the path of a member it does not have, such as `resource.meta.lables`.
+**Violations** in a `400` name the field as gRPC does, by its proto path in the request: a parameter or header by the field it sets (`pageSize` is `page_size`, `pageToken` is `page_token`, `labelSelector` is `label_selector`, `minRevision` is `min_revision`, `If-Match` and `If-None-Match` are `expected_revision`, `toRevision` is `to_revision`, `expiresAt` is `expires_at`, the Watch's `kind` and `fromRevision` are `create.kind` and `create.from_revision`), and a body by the field it carries: `resource` for a `PUT`, and the path of a member it does not have, such as `resource.meta.lables`. Validation stops at 1,000 violations.
 
-**A body** may take 12 MiB, what the largest object takes in JSON with every character escaped, and an archive to import 64 MiB. A larger one is refused with `400`, a `VIOLATION_CODE_TOO_LONG` on the field the body carries, before the server reads the rest of it. Within that size, a body that is not an archive may hold 200,000 JSON tokens, counting each name, each value and both ends of each object and array; more are refused with `VIOLATION_CODE_TOO_MANY`. A write you have no permission for is refused with `403` before its body is read.
+**A body** may take 12 MiB, what the largest object takes in JSON with every character escaped, and an archive to import 64 MiB (at most 10,000 Configs, with empty directory entries only). A larger one is refused with `400`, a `VIOLATION_CODE_TOO_LONG` on the field the body carries, before the server reads the rest of it. Within that size, a body that is not an archive may hold 200,000 JSON tokens, counting each name, each value and both ends of each object and array; more are refused with `VIOLATION_CODE_TOO_MANY`. A write you have no permission for (`PUT`, `:rollback`, `:import`, or creating a token) is refused by its path with `403`, and audited, before its body is read; for an Instance, whose service lives in the body, this checks whether you may write Instances in that namespace at all.
 
 **Errors** are problem details ([RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)), as `application/problem+json`. Beside `type`, `title`, `status`, `detail` and `instance`, `code` is the gRPC status, and `reason` the reason, which does not change between versions. Some reasons add a member that says more. `type` leads to the reason's row below.
 
@@ -1636,7 +1669,7 @@ A write whose condition fails answers `409` `REVISION_CONFLICT`, not the `412` o
 | <a id="permission-denied"></a>`PERMISSION_DENIED` | 403 |  |
 | <a id="revision-conflict"></a>`REVISION_CONFLICT` | 409 | `revisionConflict`: the key, the expected and the current revision |
 | <a id="namespace-not-empty"></a>`NAMESPACE_NOT_EMPTY` | 409 | `namespace` |
-| <a id="lease-not-found"></a>`LEASE_NOT_FOUND` | 412 | `leaseNotFound` |
+| <a id="lease-not-found"></a>`LEASE_NOT_FOUND` | 412 | `leaseNotFound`: the namespace and lease ID |
 | <a id="watch-quota-exceeded"></a>`WATCH_QUOTA_EXCEEDED` | 429 | `watchQuotaExceeded`: the limit |
 | <a id="store-unavailable"></a>`STORE_UNAVAILABLE` | 503 | The store cannot be reached |
 | <a id="identity-provider-unavailable"></a>`IDENTITY_PROVIDER_UNAVAILABLE` | 503 | The OIDC provider or its keys cannot be reached; the token may be fine |
@@ -1655,8 +1688,8 @@ Failures that are not CoSky's own, such as a path that does not exist, are probl
 | GET | `/v1/namespaces/{ns}/configs` | List. `?labelSelector=a%3D1&labelSelector=b%3D2`: one `key=value` to each, all of which must match. Nothing is split at commas, which a value may hold |
 | GET, PUT, DELETE | `/v1/namespaces/{ns}/configs/{name}` | |
 | GET | `/v1/namespaces/{ns}/configs/{name}/history` | Newest first. `?limit=` is the most revisions over all pages together, and `?pageToken=` the next page |
-| POST | `/v1/namespaces/{ns}/configs/{name}:rollback` | `{"toRevision": "41"}`. Writes that content as a new revision, and brings back a deleted Config. A revision the history does not hold is a `400` on `to_revision`. |
-| POST | `/v1/namespaces/{ns}/configs:import` | A zip file as the body; each entry path is a Config name |
+| POST | `/v1/namespaces/{ns}/configs/{name}:rollback` | `{"toRevision": "41"}`. Writes that content as a new revision, and brings back a deleted Config; also accepts `If-Match` and `If-None-Match`. A revision the history does not hold is a `400` on `to_revision`. |
+| POST | `/v1/namespaces/{ns}/configs:import` | An `application/zip` archive as the body (up to 64 MiB and 10,000 UTF-8 Configs; directory entries must be empty). Each entry path is a Config name; for new Configs, format follows the extension (`.yaml`/`.yml`, `.properties`, `.json`, else `TEXT`), while overwriting an existing Config keeps its format and labels |
 | GET | `/v1/namespaces/{ns}/configs:export` | A zip file |
 
 ### Instances
@@ -1672,15 +1705,15 @@ Leases are gRPC only: applications use the [client](./sdk.md).
 
 `GET /v1/namespaces/{ns}/watch?kind=KIND_CONFIG&name=&service=&fromRevision=&fromEpoch=`
 
-`kind` takes the enum names. Namespaces, ServiceAccounts, Roles and RoleBindings are watched in `_system`: `/v1/namespaces/_system/watch?kind=KIND_ROLE`.
+`kind` takes the enum names. `fromEpoch` is required whenever `fromRevision` is positive. Namespaces, ServiceAccounts, Roles and RoleBindings are watched in `_system`: `/v1/namespaces/_system/watch?kind=KIND_ROLE`.
 
-Server-sent events, one proto3 JSON message per `data:` line:
+Server-sent events, one proto3 JSON `WatchResponse` (`watchId` always `0`) per `data:` line:
 
 | Message | Means |
 |---|---|
 | `snapshot` | The current state, when `fromRevision` is 0. Holds the `epoch` to resume with. |
 | `events` | One revision's changes |
-| `progress` | A bookmark, every 10 seconds while idle |
+| `progress` | A bookmark, sent every 10 seconds while idle, and once when a resumed watch catches up |
 | `positionGone` | Your position is no longer valid, and the stream ends: start over without one. It holds the `earliestRevision` and `epoch` there are now, and the `reason`: `GONE_REASON_COMPACTED` (older than the window), `GONE_REASON_SLOW` (fell out of it), `GONE_REASON_EPOCH` (another timeline), `GONE_REASON_REGRESSION` (a lost one) or `GONE_REASON_PERMISSION` (what you may see changed). Start over whatever the reason, also for one added later |
 | `canceled` | The stream ends, for the reason given |
 
@@ -1703,13 +1736,13 @@ Computed from the server's memory, read-only. Services and the topology come in 
 | GET | `/v1/namespaces` | |
 | GET, PUT, DELETE | `/v1/namespaces/{name}` | The smallest body is `{"namespace":{}}`. Only an empty namespace can be deleted. While a deletion is under way, `namespace.terminating` is `true`, `namespace.terminatingEpoch` names the namespace it is for, and a write gets `404`. A deletion that finds the namespace created again meanwhile stops with `409` and changes nothing. |
 | GET | `/v1/serviceaccounts` | |
-| GET, PUT, DELETE | `/v1/serviceaccounts/{name}` | The smallest body is `{"serviceAccount":{}}`. `tokens` in the body is ignored. |
+| GET, PUT, DELETE | `/v1/serviceaccounts/{name}` | The smallest body is `{"serviceAccount":{}}`. `tokens` and server-managed namespace-account labels (`cosky.namespace`, `cosky.generation`) in the body are ignored on `PUT`. |
 | POST | `/v1/serviceaccounts/{name}/tokens` | Returns the plaintext once, with the account's new `revision`. `{"expiresAt": "..."}` is optional. |
-| DELETE | `/v1/serviceaccounts/{name}/tokens/{tokenId}` | Answers `{"revision", "deleted"}`; a token the account does not hold is `deleted` false, not an error. Both token calls take `If-Match` with the account's revision. |
+| DELETE | `/v1/serviceaccounts/{name}/tokens/{tokenId}` | Answers `{"revision", "deleted"}`; when the account holds no such token, `deleted` is `false` (omitted in proto3 JSON), not an error. Both token calls take `If-Match` (not `If-None-Match`) with the account's revision. |
 | GET | `/v1/roles` | |
 | GET, PUT, DELETE | `/v1/roles/{name}` | |
 | GET | `/v1/rolebindings` | |
-| GET, PUT, DELETE | `/v1/rolebindings/{name}` | |
+| GET, PUT, DELETE | `/v1/rolebindings/{name}` | Server-managed namespace-account labels (`cosky.namespace`, `cosky.generation`) in the body are ignored on `PUT`. |
 
 ### Identity
 
@@ -1729,6 +1762,8 @@ Computed from the server's memory, read-only. Services and the topology come in 
 <doc title="Requirements" path="guide/requirements.md">
 # Requirements
 
+For operators deploying the CoSky server, developers integrating the client or Spring Boot starter, and contributors building from source: the runtime, infrastructure, and library versions CoSky requires and is tested against.
+
 | Component | Version | Notes |
 |---|---|---|
 | Server | JDK 25 | The image includes it |
@@ -1742,7 +1777,7 @@ Computed from the server's memory, read-only. Services and the topology come in 
 | Kubernetes | 1.27 or later, with Kustomize | The manifests use `matchLabelKeys` and `unhealthyPodEvictionPolicy`, on by default from 1.27, and meet Pod Security's "restricted" level. CI deploys them to k3s 1.31 for every pull request. |
 | Browser | A current Chrome, Edge, Firefox or Safari | Only Chrome is tested |
 
-Every pull request runs against Redis 7.0, Redis 7.4, Redis 8.12 and Valkey 8, on a single node and a Redis Cluster.
+Every pull request runs against Redis 7.0, Redis 7.4, Redis 8.12 and Valkey 8, on a single node, Sentinel, and a Redis Cluster.
 
 ## Dependencies
 
@@ -1752,7 +1787,7 @@ Every pull request runs against Redis 7.0, Redis 7.4, Redis 8.12 and Valkey 8, o
 | gRPC | 1.84 |
 | Protobuf | 4.36 |
 | Spring gRPC | 1.1 |
-| Lettuce | 7.5 |
+| Lettuce | 7.8 |
 
 `cosky-bom` manages the versions of the CoSky modules. Spring Boot's and Spring Cloud's own BOMs manage the rest.
 </doc>
@@ -1760,7 +1795,7 @@ Every pull request runs against Redis 7.0, Redis 7.4, Redis 8.12 and Valkey 8, o
 <doc title="Architecture" path="guide/architecture.md">
 # Architecture
 
-This page explains how CoSky works and what it guarantees. The [design document](https://github.com/Ahoo-Wang/CoSky/blob/main/docs/architecture-redesign.md) has the reasoning behind each decision.
+For engineers evaluating CoSky or operating it at scale: this page explains how CoSky works, what it guarantees, and what happens when parts of the system fail. The [design document](https://github.com/Ahoo-Wang/CoSky/blob/main/docs/architecture-redesign.md) has the reasoning behind each decision.
 
 ```mermaid
 graph TB
@@ -1790,7 +1825,7 @@ Global kinds live in the reserved namespace `_system`.
 ## A write
 
 1. The server validates the request and checks permission.
-2. One Lua script, atomically: compares the expected revision if asked, gives the namespace its next revision, stores the object, and appends the change to the namespace's log, a Redis Stream.
+2. One Lua script, atomically: compares the expected revision if asked, checks the lease if attached, gives the namespace its next revision, stores the object, appends the change to the namespace's log (a Redis Stream), and publishes a hint for followers.
 3. The write is acknowledged.
 
 Writing what is already there changes nothing, and creates no revision.
@@ -1811,9 +1846,9 @@ Every 5 minutes, a replica also compares its view with the store. Any difference
 - **Delivery**: exactly once within a stream. Across reconnections at least once, and the client drops what it already applied.
 - **Resuming**: a client that reconnects to any replica continues from the revision it saw.
 - **Reads** are from a local view, so they can be slightly stale. Propagation was [measured](./performance.md) at under 200 ms to 5,000 connections.
-- **Writes** go to the primary, and are atomic. `minRevision` lets a REST caller read its own write from any replica.
+- **Writes** go to the primary, and are atomic. `minRevision` lets a caller (over gRPC or REST) read its own write from any replica.
 
-As a safety net, a client also starts over from a fresh snapshot every 30 minutes or so.
+As a safety net, a client also starts over from a fresh snapshot every 30 minutes or so. The Java/Kotlin client's default gRPC channel runs over Netty NIO on two shared daemon event loops rather than epoll, avoiding epoll event-loop spin seen on Linux/IPVS when a server goes away.
 
 ## Leases
 
@@ -1839,11 +1874,11 @@ Redis replication is asynchronous, so a failover can lose recent writes, and rev
 | A lease that no longer exists | The client registers everything again |
 | The periodic comparison with the store | The epoch is replaced, so all of the above follows |
 
-The system returns to a consistent state, but what Redis lost stays lost. It takes an application to restore a Config, from its history or by writing it again.
+The system returns to a consistent state, but what Redis lost stays lost. It takes an application to restore a Config, from its history or by writing it again. If Redis temporarily refuses epoch rotation—such as a newly promoted primary with `min-replicas-to-write` before a replica attaches—replicas keep serving their last view and remember the fork until rotation succeeds, even if revisions grow back in the meantime.
 
 ## When servers are away
 
-An application keeps serving its local view. On restart, it loads the [snapshot](./sdk.md#snapshots) from disk. Without a snapshot and without a server, an import that is not `optional` fails the start, so that an application does not run without its configuration.
+An application keeps serving its local view. On restart, it loads the [snapshot](./sdk.md#snapshots) from disk; each watch waits at most 1 second in total (stopping immediately if the stream ends) for a server answer before falling back to the snapshot, so calls do not stall repeatedly while servers are unreachable. Without a snapshot and without a server, an import that is not `optional` fails the start, so that an application does not run without its configuration.
 
 ## Why a server at all
 
@@ -1855,7 +1890,7 @@ Redis stays because it is what CoSky is for: for those who already run it, there
 <doc title="Performance" path="guide/performance.md">
 # Performance
 
-Measured through real gRPC and serialization, with the server in a JVM of its own on JDK 25 with compact object headers, against a Redis 7.4 container. **Load generator and server shared one laptop, over loopback**, so there was no real network unless [one was emulated](#over-an-emulated-network), and the generator competed with the server for CPU. Treat these as an indication, and measure on your own hardware.
+For engineers evaluating CoSky's throughput, latency, memory footprint, and failover recovery at scale. Measurements ran through real gRPC and serialization, with the server in a JVM of its own on JDK 25 with compact object headers, against a Redis 7.4 container. **Load generator and server shared one laptop, over loopback**, so there was no real network unless [one was emulated](#over-an-emulated-network), and the generator competed with the server for CPU. Treat these as an indication, and measure on your own hardware.
 
 The results, the event window, many namespaces, the failovers and the client's benchmarks were measured again on 8.0.0-rc.3, on a 14-core laptop (Apple M4 Pro) whose Docker runs in OrbStack's Linux VM. On the same laptop, 8.0.0-rc.1 met the targets with the same figures, within the noise. [Large Configs](#large-configs) and [the emulated network](#over-an-emulated-network) come from 8.0.0-alpha.1 to 8.0.0-beta.1, on a 10-core laptop, and were not measured again.
 
@@ -1876,7 +1911,7 @@ Earlier runs at 20,000 connections sometimes had a tail of 1 to 10 seconds. It c
 
 The figures for 20,000 connections come from a Linux container in the laptop's Docker VM, because on macOS a client runs out of ports at about 16,000 connections. That is what stopped earlier runs at about 15,000. There the server, Redis and the load generator, which receives every one of the 2 million deliveries, share the VM's cores.
 
-Loading the namespace, and propagation to 20,000 connections, took longer than on the earlier laptop: 7 seconds, and 154 to 189 ms. 8.0.0-rc.1, run the same way here, took as long: 11 seconds, and 406 ms. Until rc.3, the load generator logged each frame it received at DEBUG: a million lines a run, on the cores it shares with the server. It now logs warnings only, and 16 writers reached about 21,000 writes a second instead of 15,000.
+Loading the namespace, and propagation to 20,000 connections, took longer than on the earlier laptop (which measured 7 seconds, and 154 to 189 ms). 8.0.0-rc.1, run the same way here, took as long: 11 seconds, and 406 ms. Until rc.3, the load generator logged each frame it received at DEBUG: a million lines a run, on the cores it shares with the server. It now logs warnings only, and 16 writers reached about 21,000 writes a second instead of 15,000.
 
 ## The event window
 
@@ -2009,7 +2044,7 @@ docker run --rm --network host -v /var/run/docker.sock:/var/run/docker.sock -v "
   ./gradlew :server:test --tests '*LoadMeasurement.the targets*' -Porg.gradle.java.installations.paths=/opt/jdk25
 ```
 
-The failovers come from the scripts in [`testing/failover`](https://github.com/Ahoo-Wang/CoSky/tree/main/testing/failover), which start Redis and a server in Docker, on the image of the version in `gradle.properties` unless given another:
+The failovers come from the scripts in [`testing/failover`](https://github.com/Ahoo-Wang/CoSky/tree/main/testing/failover), which start Redis and a server in Docker, on the image of the version in `gradle.properties` unless given another (the same directory also includes `probe.py` for measuring failovers in your own environment):
 
 ```bash
 testing/failover/cluster/up.sh && testing/failover/cluster/measure.py 8181 kill && testing/failover/cluster/down.sh
@@ -2039,12 +2074,13 @@ For working on CoSky itself. [Architecture](./architecture.md) explains the syst
 | `client` | Connections, Watch, leases, snapshots, load balancing. No Spring and no Redis. | `api` |
 | `spring-boot-starter` | ConfigData loading, refresh, discovery, registry | `client` |
 | `conformance-test` | The suites the Store and the protocol must pass | `store`, `client` |
+| `cross-version-test` | Rolling-upgrade and cross-version client/server compatibility against the last release | `server`, `client` |
 | `migration` | `cosky-migrate`. The only module that knows 6.x. | `api` |
 | `examples` | A provider and a consumer, and the test that runs them | The starter |
 | `dashboard` | The React frontend, with a build of its own | The REST API |
 | `wiki` | This site | |
 
-The modules that support the build and the tests sit in folders of their own, under the same Gradle paths: `platform/` holds `bom` and `dependencies`, and `testing/` holds `test`, `conformance-test` and `code-coverage-report`.
+The modules that support the build and the tests sit in folders of their own, under the same Gradle paths: `platform/` holds `bom` and `dependencies`, and `testing/` holds `test`, `conformance-test`, `cross-version-test` and `code-coverage-report` (alongside standalone Docker failover measurement scripts in `testing/failover/`).
 
 Two rules hold this together. Nothing but the server touches the Store, and clients never see Redis. And both protocols are one contract: REST is mapped from the same protos as gRPC.
 
@@ -2066,20 +2102,27 @@ pnpm --dir dashboard install && pnpm --dir dashboard build
 
 | Level | Where | Against |
 |---|---|---|
-| Store conformance | `conformance-test`, run by `store` and `store-redis` | Memory, Redis, Redis Cluster |
+| Store conformance | `conformance-test`, run by `store` and `store-redis` | Memory, Redis, Redis Cluster, Redis Sentinel |
 | Protocol conformance | `conformance-test`, run by `server` | The real services over gRPC |
 | Parity of the protocols | `ProtocolParityTest` | The same request over gRPC and REST ends the same way |
 | Faults | `FaultInjectionTest` | A real server behind Toxiproxy: partitions, slow links, a hung store |
-| Failover | `RedisStoreFailoverTest` | A real Redis losing writes |
+| Failover and lost writes | `RedisStoreFailoverTest`, `RedisStoreClusterFailoverTest`, `RedisStoreSentinelFailoverTest`, `RedisStoreClusterNodeFailureTest`, `RefusedRotationTest` | Lost writes and timeline divergence, Redis Cluster and Sentinel master failovers, a down Cluster node without a replica, and a primary refusing writes under `min-replicas-to-write` |
+| Cross-version | `testing/cross-version-test` (`./gradlew :cross-version-test:crossVersionTest`; excluded from `check`) | Two server versions on one Redis, the baseline release's client/starter/protocol suite against this server, and this client against the baseline image |
 | End to end | `examples/e2e` | The server, a provider and a consumer as separate processes |
 | TLS | `TlsEndToEndTest` | Both ports, with a generated certificate |
 | Dashboard | `dashboard/tests/ui` | A mock answering as the server does |
 | Dashboard against the image | `dashboard/tests/ui/real-backend.spec.ts` | The page the image hosts, on that image |
-| Migration | `migration` | A real Redis and a real server |
+| Migration | `migration` | A real Redis, a 6.x server, and an 8.x server |
 
-Line coverage has a floor of 90%, enforced by `./gradlew build`. New behaviour should fail a test when you take it out, so try that.
+Aggregated coverage has a floor of 90% lines and 70% branches, enforced by `./gradlew check` (and `./gradlew build`). New behaviour should fail a test when you take it out, so try that.
 
-Every pull request also runs Redis 7.0 and Valkey 8, CodeQL, and an image build that starts the image and drives it.
+Every pull request also runs:
+
+- **Redis Compatibility**: `:store-redis:test` against `redis:7.0-alpine`, `redis:8.12-alpine`, and `valkey/valkey:8-alpine`.
+- **8.x contract freeze checks** (required from `8.0.0-rc.1` onward, see `CONTRIBUTING.md`): **Proto Compatibility** (`:api:bufBreaking`), **ABI Compatibility** (`checkKotlinAbi` and `.github/scripts/api-only-grows.sh`), **REST Compatibility** (`oasdiff breaking`), and **Properties and Metrics Compatibility** (`.github/scripts/names-only-grow.sh`, backed by `ConfigurationMetadataTest` and `MetricsReferenceTest`).
+- **Cross-Version Compatibility**: `:cross-version-test:crossVersionTest` against the published baseline release.
+- **Image, Dashboard, and Kubernetes** (`Push Docker image`): Dashboard lint, build, unit tests and coverage, `k8s/` manifest validation, image smoke tests, deployment and rolling restart on a real k3s cluster, and `dashboard/tests/ui/real-backend.spec.ts` against the hosted image.
+- **CodeQL**, **Codecov**, and (on `wiki/**` changes) the **Wiki** build, LLM index freshness check, and Mermaid validation.
 
 ## Lua
 

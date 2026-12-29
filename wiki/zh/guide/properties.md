@@ -5,7 +5,7 @@ description: server 和 Spring Boot starter 的所有配置项及其默认值。
 
 # 配置属性
 
-时长要带单位，例如 `500ms`、`30s` 或 `5m`。不带单位时按秒计算，server 和 starter 都是如此，所以 `COSKY_LEASE_REAPER_GRACE=30` 是 30 秒。两者都带有 Spring Boot 的配置元数据，IDE 能补全并解释下面的 `cosky.*` 属性。
+CoSky server 和 Spring Boot starter 的全部配置属性参考，以及协议的固定限制。时长要带单位，例如 `500ms`、`30s` 或 `5m`。不带单位时按秒计算，server 和 starter 都是如此，所以 `COSKY_LEASE_REAPER_GRACE=30` 是 30 秒。两者都带有 Spring Boot 的配置元数据，IDE 能补全并解释下面的 `cosky.*` 属性。
 
 ## Server
 
@@ -13,8 +13,9 @@ description: server 和 Spring Boot starter 的所有配置项及其默认值。
 
 不能工作的值会让 server 拒绝启动，错误信息写明属性和它的值：
 
-- 小于等于 0 的时长、数量或大小。`reaper-grace` 和 `protection-max-duration` 可以为 0，表示关闭宽限或暂停，`protection-min-leases` 也可以为 0；
-- 不在 0 到 1 之间的 `protection-threshold`；
+- 未知的 `cosky.store.type`（只接受 `redis` 和 `memory`），或格式不正确、强度不足的 `cosky.auth.bootstrap-token`；
+- 小于等于 0 的时长、数量或大小。`reaper-grace` 和 `protection-max-duration` 可以为 0，表示关闭宽限或暂停，`protection-min-leases` 也可以为 0，表示不对 namespace 的租约数设下限；
+- 不在 0 到 1 之间的 `protection-threshold`（设为 `1` 表示关闭大面积到期保护）；
 - 不长于 `reaper-interval` 的 `lock-ttl`：锁会在两次续期之间失效，Leader 来回易手。
 
 server 不认识的键会被忽略，例如 Kubernetes 为名为 `cosky` 的 Service 设置的 `COSKY_SERVICE_HOST` 和 `COSKY_PORT`。
@@ -33,7 +34,7 @@ server 不认识的键会被忽略，例如 Kubernetes 为名为 `cosky` 的 Ser
 | 属性 | 默认值 | 含义 |
 |---|---|---|
 | `cosky.auth.enabled` | `true` | 关闭后任何人都可以做任何事，只用于开发：使用 Redis 时 server 启动会记录一条错误日志，`cosky_auth_enabled` 为 0。 |
-| `cosky.auth.bootstrap-token` | `$COSKY_BOOTSTRAP_TOKEN` | 没有任何角色绑定时成为 `admin` ServiceAccount。secret 至少要有 22 个字母和数字，见[安全](./security.md#第一个-token) |
+| `cosky.auth.bootstrap-token` | `$COSKY_BOOTSTRAP_TOKEN` | 没有任何角色绑定时成为 `admin` ServiceAccount（server 自动创建的 namespace 绑定不计入）。secret 至少要有 22 个字母和数字，见[安全](./security.md#第一个-token) |
 | `cosky.auth.namespace-accounts` | `true` | 给每个 namespace 一个同名 ServiceAccount，在该 namespace 中绑定 `client`，它的应用共用这个账号的 token |
 | `cosky.auth.oidc.issuer` | — | 与 `client-id` 一起开启 OIDC |
 | `cosky.auth.oidc.client-id` | — | Dashboard 使用的客户端 |
@@ -72,8 +73,11 @@ server 不认识的键会被忽略，例如 Kubernetes 为名为 `cosky` 的 Ser
 | `server.port` | `8080` | REST、Dashboard 和 Actuator |
 | `management.server.port` | `server.port` | 让 Actuator 使用[单独的端口](./deployment.md#actuator-使用单独端口)，`k8s/base` 就是这样 |
 | `spring.grpc.server.port` | `9090` | gRPC |
+| `spring.grpc.server.reflection.enabled` | `false` | 默认关闭，因为 gRPC reflection 不经 token 即可应答 |
 | `server.ssl.bundle`、`spring.grpc.server.ssl.bundle` | — | [TLS](./security.md#tls) |
+| `spring.lifecycle.timeout-per-shutdown-phase` | `5s` | 优雅关闭时留给已打开的 REST watch 的时间 |
 | `spring.grpc.server.shutdown.grace-period` | `5s` | 关闭时留给已打开的流的时间 |
+| `spring.grpc.server.keepalive.permit.time` | `10s` | 允许客户端发送 keepalive ping 的最小间隔（客户端每 15 秒 ping 一次） |
 | `spring.grpc.server.keepalive.connection.max-age` | `30m` | 客户端连接在这之后（上下浮动十分之一）结束，让客户端[重新分布到各副本](./deployment.md#滚动更新) |
 | `spring.grpc.server.keepalive.connection.grace-period` | `5s` | 留给这样一个连接中的流的时间 |
 | `management.tracing.sampling.probability` | `0.1` | 追踪的请求比例 |
@@ -93,9 +97,10 @@ server 不认识的键会被忽略，例如 Kubernetes 为名为 `cosky` 的 Ser
 | 标签 | 32 项；key 最长 63 个字符，value 最长 253 |
 | 描述 | 1024 个字符 |
 | 每个 ServiceAccount 的 token 数 | 2 |
+| 规则名称（`Rule.names`） | 每条规则最多 64 项 |
 | 单条消息 | 2 MiB；更大的结果分页或分块返回 |
 | 列表的一页 | 默认 500，最大 1000 |
-| REST 请求体 | 12 MiB，即最大的对象在 JSON 中每个字符都转义时的大小；导入的压缩包 64 MiB |
+| REST 请求体 | 12 MiB（且最多 200,000 个 JSON 记号），即最大的对象在 JSON 中每个字符都转义时的大小；导入的压缩包最大 64 MiB、最多 10,000 个 Config |
 
 ## Spring Boot starter
 
@@ -105,7 +110,7 @@ server 不认识的键会被忽略，例如 Kubernetes 为名为 `cosky` 的 Ser
 | `cosky.endpoints` | `localhost:9090` | 依次尝试的 server |
 | `cosky.token` | — | 每次调用都发送。空白值视为未设置，所以 `${COSKY_TOKEN:}` 可以和 `cosky.token-file` 同时写。 |
 | `cosky.token-file` | — | 改从文件读 token，比如挂载的 Secret。文件变化后重新读取，轮换 token 不用重启。 |
-| `cosky.namespace` | `default` | |
+| `cosky.namespace` | `default` | 导入 Config、发现服务和注册本应用所在的 namespace |
 | `cosky.tls.enabled` | `false` | 通过 TLS 连接 |
 | `cosky.tls.trusted-certificates` | — | 要信任的 PEM 文件，用于私有 CA。否则由 JVM 的信任库决定。 |
 | `cosky.snapshot.enabled` | `true` | 把视图保存到磁盘 |
@@ -113,7 +118,7 @@ server 不认识的键会被忽略，例如 Kubernetes 为名为 `cosky` 的 Ser
 | `cosky.snapshot.include-config` | `true` | 快照没有加密，设为 false 可让 Config 内容不落盘 |
 | `cosky.registry.enabled` | `true` | 注册这个应用 |
 | `cosky.registry.weight` | `1` | `0` 表示不接收流量 |
-| `cosky.registry.metadata` | — | |
+| `cosky.registry.metadata` | — | 附加到本应用注册实例上的键值元数据 |
 | `cosky.discovery.enabled` | `true` | `DiscoveryClient` 和 LoadBalancer |
 | `cosky.discovery.load-timeout` | `5s` | 首次读取一个服务的等待时间 |
 | `cosky.config.load-timeout` | `5s` | 导入一个 Config 的等待时间 |
@@ -122,4 +127,4 @@ server 不认识的键会被忽略，例如 Kubernetes 为名为 `cosky` 的 Ser
 
 服务名是 `spring.application.name`。`spring.cloud.service-registry.auto-registration.enabled: false` 也会停止注册。
 
-应用自己定义的 bean 会取代 starter 的：名为 `coskyHealthIndicator` 的 bean，或类型为 `CoSkyDiscoveryClient`、`CoSkyReactiveDiscoveryClient`、`CoSkyServiceRegistry`、`CoSkyAutoServiceRegistration` 的 bean。
+应用自己定义的 bean 会取代 starter 的：名为 `coskyHealthIndicator`（或 `coskyHealthContributor`）的 bean，或类型为 `CoSkyDiscoveryClient`、`CoSkyReactiveDiscoveryClient`、`CoSkyServiceRegistry`、`CoSkyAutoServiceRegistration` 的 bean。

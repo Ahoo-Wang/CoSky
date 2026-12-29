@@ -5,7 +5,7 @@ description: 在 Docker 或 Kubernetes 上把 CoSky server 用于生产环境，
 
 # 部署
 
-server 是一个镜像，`ahoowang/cosky`（也可用 `ghcr.io/ahoo-wang/cosky`），同时包含 Dashboard。至少运行两个副本：它们之间只共享 Redis，客户端会自行在副本之间切换。
+本页面向在 Docker 或 Kubernetes 上把 CoSky server 部署到生产环境的运维人员。server 发布为一个镜像，`ahoowang/cosky`（也可用 `ghcr.io/ahoo-wang/cosky`），同时包含 Dashboard。至少运行两个副本：它们之间只共享 Redis，客户端会自行在副本之间切换。
 
 | 端口 | 提供 |
 |---|---|
@@ -14,7 +14,7 @@ server 是一个镜像，`ahoowang/cosky`（也可用 `ghcr.io/ahoo-wang/cosky`�
 
 ## Redis
 
-CoSky 需要 **Redis 7.0 或更高版本，或 Valkey 8**，并且 `maxmemory-policy noeviction`。server 启动时检查这两项，不满足就拒绝运行，因为淘汰会悄悄丢失对象和 Watch 历史。支持单节点、Sentinel 和 Cluster，每个 namespace 都位于一个 slot 中。
+CoSky 需要 **Redis 7.0 或更高版本，或 Valkey 8**，并且 `maxmemory-policy noeviction`（完整测试矩阵见[环境要求](./requirements.md)）。server 启动时检查这两项，不满足就拒绝运行，因为淘汰会悄悄丢失对象和 Watch 历史。支持单节点、Sentinel 和 Cluster，每个 namespace 都位于一个 slot 中。
 
 所有需要持久保存的内容都在 Redis 中。请开启它的 AOF，把它的数据放在比容器活得更久的磁盘上，并在有副本的主节点上设置 `min-replicas-to-write 1`。原因、怎样备份，以及 Redis 丢失写入或全部数据时会发生什么，见[备份与恢复](./backup.md)。
 
@@ -88,7 +88,7 @@ docker run -d --name cosky --network cosky -p 8080:8080 -p 9090:9090 -p 127.0.0.
 
 ## Kubernetes
 
-仓库中有 [Kustomize](https://kustomize.io) 清单：一个三副本的 Deployment、一个 Service 和一个 PodDisruptionBudget。
+仓库中有 [Kustomize](https://kustomize.io) 清单（需要 Kubernetes 1.27 或更高版本，见[环境要求](./requirements.md)）：一个三副本的 Deployment、一个 Service 和一个 PodDisruptionBudget。
 
 ```bash
 kubectl create secret generic cosky-redis --from-literal=uri=redis://redis:6379
@@ -104,7 +104,7 @@ kubectl apply -k k8s/base
 
 使用 Redis Cluster 时，改为应用 `k8s/overlays/redis-cluster`。你自己的 overlay 只要几行，就能设置 namespace、镜像标签或资源，可以照它的样子写。
 
-每个副本请求半个 CPU，不限制 CPU；请求 2 GiB 内存，这也是它的内存上限，原因见[容量规划](#容量规划)：两个内存值要一起修改。节点足够时副本分散在不同节点上，清单中的注释说明了每项设置的原因。
+每个副本请求半个 CPU，不限制 CPU；请求 2 GiB 内存，这也是它的内存上限，原因见[容量规划](#容量规划)：两个内存值要一起修改。Pod 满足 Kubernetes Pod Security 的 `restricted` 级别（`runAsNonRoot`、用户和组 `999`、`readOnlyRootFilesystem`、`allowPrivilegeEscalation: false`、移除全部 capabilities、`RuntimeDefault` seccomp、不挂载 ServiceAccount token、`enableServiceLinks: false`，并在 `/tmp` 挂载 64 MiB 的 `emptyDir` 存放 JVM 性能数据和 Netty 本地库）。节点足够时副本分散在不同节点上，清单中的注释说明了每项设置的原因。
 
 探针在 [Actuator 的单独端口](#actuator-使用单独端口)上使用 `/actuator/health/liveness` 和 `/actuator/health/readiness`。副本加载完 namespace 后才报告就绪，50,000 个实例和 10,000 个 Config [用时 3.5 到 4.2 秒](./performance.md)。
 
@@ -112,7 +112,7 @@ Redis 不可用时，副本仍然报告就绪，这是有意的。Redis 是共�
 
 ## 滚动更新
 
-按什么顺序升级 server 和应用，见[升级](./upgrading.md)。在 Kubernetes 中，停止的副本先等 5 秒，让 Service 不再把连接发给它。然后最多再等 5 秒结束它的流，客户端重连到另一个副本并从原来的位置继续。如果它们在此期间掉出了 Watch 窗口，就读取一份新的快照，代价稍高但不会丢失任何东西。`cosky_watch_gone_total` 显示是否发生了这种情况，如果发生了，可以调大 `cosky.watch.window`，Config 较大时还要调大 `cosky.watch.window-bytes`。
+按什么顺序升级 server 和应用，见[升级](./upgrading.md)。在 Kubernetes 中，停止的副本先等 5 秒（`preStop`），让 Service 不再把连接发给它。然后结束 gRPC 和 REST 流，每个阶段最多等 5 秒（在 `terminationGracePeriodSeconds: 25` 之内），客户端重连到另一个副本并从原来的位置继续。如果它们在此期间掉出了 Watch 窗口，就读取一份新的快照，代价稍高但不会丢失任何东西。`cosky_watch_gone_total` 显示是否发生了这种情况，如果发生了，可以调大 `cosky.watch.window`，Config 较大时还要调大 `cosky.watch.window-bytes`。
 
 客户端一直保持连接，所以滚动更新或扩容后，最后启动的副本上客户端很少。每个副本在大约 30 分钟后（上下浮动十分之一）结束一个连接，给其中的流 5 秒，客户端就重新分布：它们经 Service 重连，并从原来的位置继续。应用只需要配置 Service 这一个端点。`spring.grpc.server.keepalive.connection.max-age` 设置这个时间，它下面的 `grace-period` 设置那 5 秒。
 
@@ -147,7 +147,7 @@ namespace 删除后，它的序列随之消失。
 
 **链路追踪**覆盖 gRPC 和 HTTP，采样率 10%。要导出，请设置 `management.opentelemetry.tracing.export.otlp.endpoint`，比如 `http://collector:4318/v1/traces`。
 
-**审计**：每次写入和每次认证失败都是日志中的一行 JSON。请和其他日志一起收集，详见[安全](./security.md#审计)。
+**审计**：每次写入和每次认证失败都是 `cosky.audit` logger 中的一行 JSON。请和其他日志一起收集，详见[安全](./security.md#审计)。
 
 ## 容量规划
 
