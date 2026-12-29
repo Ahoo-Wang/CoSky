@@ -5,6 +5,8 @@ description: CoSky 是什么、如何工作、适合什么场景，以及接下�
 
 # 概述
 
+面向评估或初次接触 CoSky 的工程师：本页介绍 CoSky 是什么、如何工作、适合什么场景，以及接下来该看什么。
+
 CoSky 为微服务提供**配置管理**和**服务发现**。一个小型 server 位于 **Redis** 前面，应用只和这个 server 通信。Redis 是它唯一需要的基础设施。
 
 ## 工作原理
@@ -58,8 +60,9 @@ graph LR
 | 提供 Spring 属性 | [配置管理](./configuration.md) |
 | 注册和查找服务 | [服务发现](./service-discovery.md) |
 | 不用 Spring | [使用 SDK](./sdk.md) |
-| 用于生产环境 | [部署](./deployment.md)、[安全](./security.md)、[备份与恢复](./backup.md) |
+| 用于生产环境 | [部署](./deployment.md)、[安全](./security.md)、[控制台](./dashboard.md)、[备份与恢复](./backup.md) |
 | 找出哪里出了问题 | [故障排查](./troubleshooting.md) |
 | 升级到更新的 8.x 版本 | [升级](./upgrading.md) |
 | 从 CoSky 6.x 迁移 | [从 6.x 迁移](./upgrade-8.md) |
-| 查属性或接口 | [配置属性](./properties.md)、[REST API](./rest-api.md) |
+| 查属性、接口或版本要求 | [配置属性](./properties.md)、[REST API](./rest-api.md)、[环境要求](./requirements.md) |
+| 了解代码库结构 | [内部实现](./internals.md) |

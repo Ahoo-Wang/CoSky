@@ -45,7 +45,7 @@ export const zh: DefaultTheme.Config = {
           items: [
             { text: '配置属性', link: '/zh/guide/properties' },
             { text: 'REST API', link: '/zh/guide/rest-api' },
-            { text: '需求', link: '/zh/guide/requirements' },
+            { text: '环境要求', link: '/zh/guide/requirements' },
           ],
         },
         {

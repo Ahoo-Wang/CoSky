@@ -2,6 +2,8 @@
 
 ## Build & Run Commands
 
+Requires Node 22.12+ (CI uses 24) and pnpm 12 (`packageManager: pnpm@12.14.0` in `package.json`; CI installs with `pnpm install --frozen-lockfile` in `.github/workflows/deploy-wiki.yml`).
+
 ```bash
 cd wiki
 
@@ -54,7 +56,7 @@ Pages are organized by what the reader wants to do, not by code module. Each pag
 
 - **One fact, one place.** Properties live in `properties.md`, endpoints in `rest-api.md`, benchmark numbers in `performance.md`, the data model in `architecture.md`; other pages link to them instead of repeating them.
 - **Start with the reader**: the first paragraph says who the page is for and what it lets them do.
-- **Verify against the code**: every property, default, endpoint and behavior is checked in the source before it is written.
+- **Verify against the code**: every property, default, endpoint and behavior is checked in the source before it is written. `ConfigurationMetadataTest` (`server` and `spring-boot-starter`) checks `guide/properties.md` and `zh/guide/properties.md` against `CoSkyProperties` and `spring-configuration-metadata.json`; `MetricsReferenceTest` (`server`) checks the metrics table in `guide/deployment.md` and `zh/guide/deployment.md`, and CI (`.github/scripts/names-only-grow.sh`) fails if a documented metric or label in `guide/deployment.md` is removed or changed.
 - **Frontmatter**: every page has `title` and `description` (the description also feeds `llms.txt`).
 - **Source links** point to files (`https://github.com/Ahoo-Wang/CoSky/blob/main/<path>`), never to line numbers, which go stale with every change.
 - **Diagrams** only where they explain a mechanism that prose cannot. Leave out `%%{init}` and `style` lines, so that the colors follow the light or dark theme. Use `<br>` for line breaks, and never `;` in sequence-diagram message text.

@@ -5,7 +5,7 @@ description: The Kotlin client without Spring, its snapshots and connection stat
 
 # Using the SDK
 
-`cosky-client` is a coroutine client with no dependency on Spring or Redis. The starter is built on it. It needs JDK 21 or later.
+For Kotlin developers integrating CoSky without Spring, and engineers connecting from other languages: `cosky-client` is a coroutine client with no dependency on Spring or Redis. The starter is built on it. It needs JDK 21 or later.
 
 ```kotlin
 implementation("me.ahoo.cosky:cosky-client:8.0.2")
@@ -39,6 +39,10 @@ current.collect { apply(it?.config?.content) }
 ## Finding instances
 
 ```kotlin
+// Once, waiting for the first view.
+val current: List<Resource> = prod.instances.load("payment")
+
+// Always current, from memory.
 val instances: StateFlow<List<Resource>> = prod.instances.watch("payment")
 val services: Set<String> = prod.instances.services()
 
@@ -46,7 +50,7 @@ val balancer = prod.loadBalancer("payment")
 val chosen: Resource? = balancer.choose()
 ```
 
-`choose()` picks at random in proportion to weight, allocates nothing and does not suspend. It returns `null` when no instance can be chosen.
+`choose()` picks at random in proportion to weight, allocates nothing and does not suspend. It returns `null` when no instance can be chosen. `RoundRobinLoadBalancer(instances)` is also available when you want round-robin across instances with positive weight.
 
 ## Registering
 
@@ -101,7 +105,7 @@ Reconnecting backs off from 100 ms to 10 seconds with jitter, moving through the
 
 ## Snapshots
 
-The client writes its views to `~/.cosky` (`snapshotDir`, or `cosky.snapshot.dir` with the starter) and starts from them after a restart, in `DEGRADED`, until it reaches a server. A `load` from a snapshot waits up to a second for the server to answer, so that a server that is there wins over a snapshot that is out of date, or from another server at the same address; where no server answers, it reads the snapshot at once. This helps a process restarting on the same disk. In Kubernetes it takes a persistent volume. Where the default directory cannot be written, as for a container user without a home, snapshots are off, which the client says once at info level.
+The client writes its views to `~/.cosky` (`snapshotDir`, or `cosky.snapshot.dir` with the starter) and starts from them after a restart, in `DEGRADED`, until it reaches a server. Each watch waits up to a second in total for the server to answer (stopping sooner if the stream fails), so that a server that is there wins over a snapshot that is out of date, or from another server at the same address; once that wait ends, `load` reads the snapshot at once. This helps a process restarting on the same disk. In Kubernetes it takes a persistent volume. Where the default directory cannot be written, as for a container user without a home, snapshots are off, which the client says once at info level; an explicitly set `snapshotDir` that cannot be written logs a warning once and keeps serving from memory.
 
 Snapshots are not encrypted. The directory is `0700` and the files `0600`; a file system without POSIX permissions, as on Windows, gives them those of the directory they are in, which in the user's home are the user's own. `snapshotIncludeConfig = false` keeps Config contents off the disk, and `snapshotDir = null` turns snapshots off.
 
@@ -131,4 +135,4 @@ resources.put(putRequest { resource = /* ... */ })
 
 ## Other languages
 
-Nothing in the client is privileged: everything goes through the public protocol. The protos are in `api/src/main/proto`, and `./gradlew :api:generateOpenApi` writes the OpenAPI document to `api/build/openapi/cosky.yaml`. A conforming client has to follow what the [design](https://github.com/Ahoo-Wang/CoSky/blob/main/docs/architecture-redesign.md) says about Watch positions and lease renewal, and `conformance-test` holds the suite the Kotlin client passes.
+Nothing in the client is privileged: everything goes through the public protocol. The protos are in [`api/src/main/proto`](https://github.com/Ahoo-Wang/CoSky/tree/main/api/src/main/proto), and `./gradlew :api:generateOpenApi` writes the OpenAPI document to `api/build/openapi/cosky.yaml`. A conforming client has to follow what the [design](https://github.com/Ahoo-Wang/CoSky/blob/main/docs/architecture-redesign.md) says about Watch positions and lease renewal, and [`testing/conformance-test`](https://github.com/Ahoo-Wang/CoSky/tree/main/testing/conformance-test) holds the suite the Kotlin client passes.

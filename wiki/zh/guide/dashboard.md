@@ -5,13 +5,13 @@ description: Web 控制台能做什么、如何登录、它如何保持最新，
 
 # 控制台
 
-server 在 8080 端口的 `/` 提供 Dashboard，反向代理也可以把它放在自己的路径下（见[在反向代理后面](#在反向代理后面)）。它只使用公开的 [REST API](./rest-api.md)，所以能做的事情 `curl` 都能做，你的[角色](./security.md#谁能做什么)同样适用。操作被拒绝时会显示 server 给出的原因。
+本页面向使用 CoSky Web 控制台管理 Config、服务、namespace 和访问规则的运维和开发人员。server 在 8080 端口的 `/` 提供 Dashboard，反向代理也可以把它放在自己的路径下（见[在反向代理后面](#在反向代理后面)）。它只使用公开的 [REST API](./rest-api.md)，所以能做的事情 `curl` 都能做，你的[角色](./security.md#谁能做什么)同样适用。操作被拒绝时会显示 server 给出的原因。
 
 ![Dashboard](/dashboard-dashboard.png)
 
 ## 登录
 
-粘贴 ServiceAccount token，或者在 server [提供 OIDC](./security.md#oidc) 时点击 OIDC 按钮。token 保存在当前浏览器标签页中，关闭标签页就消失。`cosky.auth.enabled: false` 的 server 不要求登录。
+粘贴 ServiceAccount token，或者在 server [提供 OIDC](./security.md#oidc) 时点击 OIDC 按钮。token（以及 OIDC refresh token，如有）保存在当前浏览器标签页中，关闭标签页就消失。登录后还没有任何角色的用户会看到自己的 `sub` 和所属分组，便于转告管理员。`cosky.auth.enabled: false` 的 server 不要求登录。
 
 ## 页面
 
@@ -22,7 +22,7 @@ server 在 8080 端口的 `/` 提供 Dashboard，反向代理也可以把它放�
 | **Dashboard** | 服务、实例、Config 和 namespace 的数量，以及谁 watch 谁的拓扑图 |
 | **Configuration** | 创建、编辑、删除、导入和导出 Config；把任意 revision 与当前版本比较，并回滚 |
 | **Service** | 服务及其实例，已挂租约或固定；添加、编辑和删除实例 |
-| **Namespace** | 创建和删除 namespace。只有空的才能删除，当前选中的也不能删除。 |
+| **Namespace** | 创建和删除 namespace，并通过 **Connect** 查看可直接复制的应用配置，以及为 namespace 自带的 ServiceAccount 创建 token。只有空的 namespace 才能删除，当前选中的也不能删除。 |
 | **Service Account** | 账号及其 token。新 token 只显示一次，请当时复制。 |
 | **Role** 和 **Role Binding** | 谁能做什么，在哪里 |
 
@@ -32,7 +32,7 @@ server 在 8080 端口的 `/` 提供 Dashboard，反向代理也可以把它放�
 
 ## 保持最新
 
-Configuration 和 Service 页面通过 server-sent events 流实时跟随变化，不需要刷新页面。流断开或长时间静默时会重新打开。首页每 30 秒读取一次数量，不单独占用连接：通过 HTTP/1.1 时，浏览器对每个 server 允许的连接很少。
+Configuration、Service 和 Namespace 页面通过 server-sent events 流实时跟随变化，不需要刷新页面。流断开或静默 30 秒后会重新打开。首页每 30 秒读取一次数量、拓扑和 namespace，不单独占用连接：通过 HTTP/1.1 时，浏览器对每个 server 允许的连接很少。
 
 ## 安全地编辑
 
@@ -61,4 +61,4 @@ location /cosky/ {
 }
 ```
 
-如果改为从别处提供 `dashboard/dist` 中的文件，就在该路径下提供它们，只把 `/cosky/v1/` 不经缓冲地转发到 server 的 `/v1/`：页面要求 API 就在它旁边、与它同源，因为 server 不提供 CORS。
+如果改为从别处提供 `dashboard/dist` 中的文件，就在该路径下提供它们，只把 `/cosky/v1/` 不经缓冲地转发到 server 的 `/v1/`：页面要求 API 就在它旁边、与它同源，因为 server 不提供 CORS。页头默认把页面的主机名显示为环境名；如果你自行构建 `dashboard/dist`，可以在构建时设置 `VITE_ENVIRONMENT_NAME` 显示自定义名称。

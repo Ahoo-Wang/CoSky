@@ -9,7 +9,7 @@ description: 运行一个 CoSky server，把 Config 提供给 Spring Boot 应用
 8.0 是一个新系统，6.x 上的应用看不到它：切换方法见[从 6.x 迁移](./upgrade-8.md)。`ahoowang/cosky:latest` 指向 8.0，所以 6.x 的部署请写明版本，比如 `6.2.0`。6.x 的文档在 [`v6` 分支](https://github.com/Ahoo-Wang/CoSky/tree/v6/wiki/zh/guide)中。
 :::
 
-你需要一个开发模式的 server 和一个 Spring Boot 4 应用。版本要求见[需求](./requirements.md)。
+面向首次体验 CoSky 的开发者：本指南带你启动一个本地开发模式的 server，向 Spring Boot 4 应用下发可实时刷新的 Config，并从另一个应用按服务名调用它。支持的版本见[环境要求](./requirements.md)。
 
 ## 1. 启动 server
 
@@ -79,10 +79,11 @@ curl localhost:8081/hello/World
 
 ## 5. 从另一个应用找到它
 
-第二个应用按服务名调用 provider。它使用相同的依赖，再加上 `spring-cloud-starter-loadbalancer`：
+第二个应用按服务名调用 provider。它使用相同的依赖，再加上 `spring-cloud-starter-loadbalancer`（以及下面 `suspend` 处理器所需的 `kotlinx-coroutines-reactor`）：
 
 ```kotlin
 implementation("org.springframework.cloud:spring-cloud-starter-loadbalancer")
+implementation("org.jetbrains.kotlinx:kotlinx-coroutines-reactor")
 ```
 
 ```yaml
@@ -131,7 +132,7 @@ runtimeOnly("io.netty:netty-resolver-dns-native-macos::osx-aarch_64")
 
 ## 6. 看一看
 
-打开 <http://localhost:8080> 的 [Dashboard](./dashboard.md)。实例显示在 **Service** 下，旁边标着 **Leased**；首页的拓扑图显示谁在调用谁。服务端每 30 秒记录一次拓扑（[`cosky.view.topology-flush-interval`](./properties.md)），所以 consumer 启动后最多半分钟才出现在那里和下面的结果中：
+打开 <http://localhost:8080> 的 [Dashboard](./dashboard.md)。实例显示在 **Service** 下，旁边标着 **Leased**；首页的拓扑图显示谁在调用谁。服务端每 30 秒记录一次拓扑（[`cosky.view.topology-flush-interval`](./properties.md#watch-与读取)），所以 consumer 启动后最多半分钟才出现在那里和下面的结果中：
 
 ```bash
 curl localhost:8080/v1/namespaces/default/views/topology
@@ -139,7 +140,7 @@ curl localhost:8080/v1/namespaces/default/views/topology
 
 ## 运行示例
 
-仓库中有这个完整的示例，`examples/README.md` 有详细步骤：
+仓库中有这个完整的示例，[`examples/README.md`](https://github.com/Ahoo-Wang/CoSky/blob/main/examples/README.md) 有详细步骤：
 
 ```bash
 ./gradlew :server:run --args='--dev'

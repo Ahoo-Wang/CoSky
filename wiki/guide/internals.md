@@ -18,12 +18,13 @@ For working on CoSky itself. [Architecture](./architecture.md) explains the syst
 | `client` | Connections, Watch, leases, snapshots, load balancing. No Spring and no Redis. | `api` |
 | `spring-boot-starter` | ConfigData loading, refresh, discovery, registry | `client` |
 | `conformance-test` | The suites the Store and the protocol must pass | `store`, `client` |
+| `cross-version-test` | Rolling-upgrade and cross-version client/server compatibility against the last release | `server`, `client` |
 | `migration` | `cosky-migrate`. The only module that knows 6.x. | `api` |
 | `examples` | A provider and a consumer, and the test that runs them | The starter |
 | `dashboard` | The React frontend, with a build of its own | The REST API |
 | `wiki` | This site | |
 
-The modules that support the build and the tests sit in folders of their own, under the same Gradle paths: `platform/` holds `bom` and `dependencies`, and `testing/` holds `test`, `conformance-test` and `code-coverage-report`.
+The modules that support the build and the tests sit in folders of their own, under the same Gradle paths: `platform/` holds `bom` and `dependencies`, and `testing/` holds `test`, `conformance-test`, `cross-version-test` and `code-coverage-report` (alongside standalone Docker failover measurement scripts in `testing/failover/`).
 
 Two rules hold this together. Nothing but the server touches the Store, and clients never see Redis. And both protocols are one contract: REST is mapped from the same protos as gRPC.
 
@@ -45,20 +46,27 @@ pnpm --dir dashboard install && pnpm --dir dashboard build
 
 | Level | Where | Against |
 |---|---|---|
-| Store conformance | `conformance-test`, run by `store` and `store-redis` | Memory, Redis, Redis Cluster |
+| Store conformance | `conformance-test`, run by `store` and `store-redis` | Memory, Redis, Redis Cluster, Redis Sentinel |
 | Protocol conformance | `conformance-test`, run by `server` | The real services over gRPC |
 | Parity of the protocols | `ProtocolParityTest` | The same request over gRPC and REST ends the same way |
 | Faults | `FaultInjectionTest` | A real server behind Toxiproxy: partitions, slow links, a hung store |
-| Failover | `RedisStoreFailoverTest` | A real Redis losing writes |
+| Failover and lost writes | `RedisStoreFailoverTest`, `RedisStoreClusterFailoverTest`, `RedisStoreSentinelFailoverTest`, `RedisStoreClusterNodeFailureTest`, `RefusedRotationTest` | Lost writes and timeline divergence, Redis Cluster and Sentinel master failovers, a down Cluster node without a replica, and a primary refusing writes under `min-replicas-to-write` |
+| Cross-version | `testing/cross-version-test` (`./gradlew :cross-version-test:crossVersionTest`; excluded from `check`) | Two server versions on one Redis, the baseline release's client/starter/protocol suite against this server, and this client against the baseline image |
 | End to end | `examples/e2e` | The server, a provider and a consumer as separate processes |
 | TLS | `TlsEndToEndTest` | Both ports, with a generated certificate |
 | Dashboard | `dashboard/tests/ui` | A mock answering as the server does |
 | Dashboard against the image | `dashboard/tests/ui/real-backend.spec.ts` | The page the image hosts, on that image |
-| Migration | `migration` | A real Redis and a real server |
+| Migration | `migration` | A real Redis, a 6.x server, and an 8.x server |
 
-Line coverage has a floor of 90%, enforced by `./gradlew build`. New behaviour should fail a test when you take it out, so try that.
+Aggregated coverage has a floor of 90% lines and 70% branches, enforced by `./gradlew check` (and `./gradlew build`). New behaviour should fail a test when you take it out, so try that.
 
-Every pull request also runs Redis 7.0 and Valkey 8, CodeQL, and an image build that starts the image and drives it.
+Every pull request also runs:
+
+- **Redis Compatibility**: `:store-redis:test` against `redis:7.0-alpine`, `redis:8.12-alpine`, and `valkey/valkey:8-alpine`.
+- **8.x contract freeze checks** (required from `8.0.0-rc.1` onward, see `CONTRIBUTING.md`): **Proto Compatibility** (`:api:bufBreaking`), **ABI Compatibility** (`checkKotlinAbi` and `.github/scripts/api-only-grows.sh`), **REST Compatibility** (`oasdiff breaking`), and **Properties and Metrics Compatibility** (`.github/scripts/names-only-grow.sh`, backed by `ConfigurationMetadataTest` and `MetricsReferenceTest`).
+- **Cross-Version Compatibility**: `:cross-version-test:crossVersionTest` against the published baseline release.
+- **Image, Dashboard, and Kubernetes** (`Push Docker image`): Dashboard lint, build, unit tests and coverage, `k8s/` manifest validation, image smoke tests, deployment and rolling restart on a real k3s cluster, and `dashboard/tests/ui/real-backend.spec.ts` against the hosted image.
+- **CodeQL**, **Codecov**, and (on `wiki/**` changes) the **Wiki** build, LLM index freshness check, and Mermaid validation.
 
 ## Lua
 

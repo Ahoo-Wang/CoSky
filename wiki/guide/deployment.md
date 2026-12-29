@@ -5,7 +5,7 @@ description: Run the CoSky server in production on Docker or Kubernetes, with wh
 
 # Deployment
 
-The server is one image, `ahoowang/cosky` (also `ghcr.io/ahoo-wang/cosky`), holding the Dashboard too. Run at least two replicas: they share nothing but Redis, and clients move between them by themselves.
+This page is for operators running the CoSky server in production on Docker or Kubernetes. The server ships as one image, `ahoowang/cosky` (also `ghcr.io/ahoo-wang/cosky`), holding the Dashboard too. Run at least two replicas: they share nothing but Redis, and clients move between them by themselves.
 
 | Port | Serves |
 |---|---|
@@ -14,7 +14,7 @@ The server is one image, `ahoowang/cosky` (also `ghcr.io/ahoo-wang/cosky`), hold
 
 ## Redis
 
-CoSky needs **Redis 7.0 or later, or Valkey 8**, with `maxmemory-policy noeviction`. The server checks both at start and refuses to run otherwise, because an eviction would silently lose objects and Watch history. It works on a single node, Sentinel or a Cluster, and each namespace stays in one slot.
+CoSky needs **Redis 7.0 or later, or Valkey 8**, with `maxmemory-policy noeviction` (see [Requirements](./requirements.md) for the full tested matrix). The server checks both at start and refuses to run otherwise, because an eviction would silently lose objects and Watch history. It works on a single node, Sentinel or a Cluster, and each namespace stays in one slot.
 
 Everything that lasts is in Redis. Turn its AOF on, keep its data on a disk that outlives the container, and set `min-replicas-to-write 1` on a primary with replicas. [Backup and Restore](./backup.md) says why, how to back it up, and what happens when Redis loses writes or everything.
 
@@ -88,7 +88,7 @@ docker run -d --name cosky --network cosky -p 8080:8080 -p 9090:9090 -p 127.0.0.
 
 ## Kubernetes
 
-The repository holds [Kustomize](https://kustomize.io) manifests: a Deployment of three replicas, a Service and a PodDisruptionBudget.
+The repository holds [Kustomize](https://kustomize.io) manifests (for Kubernetes 1.27 or later; see [Requirements](./requirements.md)): a Deployment of three replicas, a Service and a PodDisruptionBudget.
 
 ```bash
 kubectl create secret generic cosky-redis --from-literal=uri=redis://redis:6379
@@ -104,7 +104,7 @@ kubectl apply -k k8s/base
 
 For a Redis Cluster, apply `k8s/overlays/redis-cluster` instead. Your own overlay of a few lines can set the namespace, the image tag or the resources: that one shows the shape.
 
-Each replica requests half a CPU, with no CPU limit, and 2 GiB of memory, which is also its memory limit, as [Sizing](#sizing) explains: change both memory values together. Replicas spread across nodes where they can, and the comments in the manifests say why each setting is there.
+Each replica requests half a CPU, with no CPU limit, and 2 GiB of memory, which is also its memory limit, as [Sizing](#sizing) explains: change both memory values together. Pods meet Kubernetes Pod Security's `restricted` level (`runAsNonRoot`, user and group `999`, `readOnlyRootFilesystem`, `allowPrivilegeEscalation: false`, all capabilities dropped, `RuntimeDefault` seccomp, no ServiceAccount token mounted, `enableServiceLinks: false`, and a 64 MiB `emptyDir` mounted at `/tmp` for JVM performance data and Netty native libraries). Replicas spread across nodes where they can, and the comments in the manifests say why each setting is there.
 
 Probes use `/actuator/health/liveness` and `/actuator/health/readiness`, on [Actuator's own port](#actuator-on-its-own-port). A replica reports ready once it has loaded the namespaces, which for 50,000 instances and 10,000 Configs [took 3.5 to 4.2 seconds](./performance.md).
 
@@ -112,7 +112,7 @@ A replica stays ready while Redis is away, on purpose. Redis is shared, so a fai
 
 ## Rolling updates
 
-[Upgrading](./upgrading.md) says in what order to upgrade servers and applications. In Kubernetes a stopping replica first waits 5 seconds, for the Service to stop sending it connections. Then it ends its streams, after up to 5 seconds, and clients reconnect to another one and resume where they were. If they fell out of the Watch window meanwhile, they read a fresh snapshot, which costs a little more and loses nothing. `cosky_watch_gone_total` shows whether this happens, and `cosky.watch.window` is the setting to raise if it does, along with `cosky.watch.window-bytes` if your Configs are large.
+[Upgrading](./upgrading.md) says in what order to upgrade servers and applications. In Kubernetes a stopping replica first waits 5 seconds (`preStop`), for the Service to stop sending it connections. Then it ends its gRPC and REST streams, giving each phase up to 5 seconds (within `terminationGracePeriodSeconds: 25`), and clients reconnect to another replica and resume where they were. If they fell out of the Watch window meanwhile, they read a fresh snapshot, which costs a little more and loses nothing. `cosky_watch_gone_total` shows whether this happens, and `cosky.watch.window` is the setting to raise if it does, along with `cosky.watch.window-bytes` if your Configs are large.
 
 Clients keep their connection, so after a rolling update or a scale-out the replicas that started last have few of them. Each replica ends a connection after about 30 minutes, give or take a tenth, and gives its streams 5 seconds, so clients spread out again: they reconnect through the Service, which is all the endpoint an application needs, and resume where they were. `spring.grpc.server.keepalive.connection.max-age` sets this, and `grace-period` under it the 5 seconds.
 
@@ -147,7 +147,7 @@ A namespace's series go when it is deleted.
 
 **Traces** cover gRPC and HTTP at a 10% sample. To export them, set `management.opentelemetry.tracing.export.otlp.endpoint`, such as `http://collector:4318/v1/traces`.
 
-**Audit**: every write and every authentication failure is one JSON line in the log. Collect those with the rest of your logs. See [Security](./security.md#audit).
+**Audit**: every write and every authentication failure is one JSON line on the `cosky.audit` logger. Collect those with the rest of your logs. See [Security](./security.md#audit).
 
 ## Sizing
 

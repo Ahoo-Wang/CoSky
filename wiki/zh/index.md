@@ -37,5 +37,5 @@ features:
     details: 支持 ServiceAccount token 和 OIDC，用角色说明谁能做什么，可细到名称前缀。应用同样要认证，并且不接触 Redis。
   - title: 运维简单
     icon: 📦
-    details: 一个镜像同时包含 server 和 Dashboard，只依赖 Redis 7，可运行在 Docker 或 Kubernetes 上。
+    details: 一个镜像同时包含 server 和 Dashboard，只依赖 Redis 7+（或 Valkey 8），可运行在 Docker 或 Kubernetes 上。
 ---

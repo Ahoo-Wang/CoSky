@@ -5,13 +5,13 @@ description: What the web console does, how to sign in, how it stays current, an
 
 # Dashboard
 
-The server hosts the Dashboard at `/`, on port 8080, and a reverse proxy can serve it under a path of its own ([Behind a reverse proxy](#behind-a-reverse-proxy)). It uses only the public [REST API](./rest-api.md), so it can do nothing you could not do with `curl`, and your [roles](./security.md#who-may-do-what) apply to it. A refused action shows the server's reason.
+This page is for operators and developers using CoSky's web console to manage Configs, services, namespaces, and access rules. The server hosts the Dashboard at `/`, on port 8080, and a reverse proxy can serve it under a path of its own ([Behind a reverse proxy](#behind-a-reverse-proxy)). It uses only the public [REST API](./rest-api.md), so it can do nothing you could not do with `curl`, and your [roles](./security.md#who-may-do-what) apply to it. A refused action shows the server's reason.
 
 ![Dashboard](/dashboard-dashboard.png)
 
 ## Signing in
 
-Paste a ServiceAccount token, or use the OIDC button when the server [offers one](./security.md#oidc). The token stays in that browser tab, and goes when the tab closes. A server with `cosky.auth.enabled: false` asks for nothing.
+Paste a ServiceAccount token, or use the OIDC button when the server [offers one](./security.md#oidc). The token (and any OIDC refresh token) stays in that browser tab, and goes when the tab closes. Someone signed in with no roles yet sees their `sub` and groups, to pass on to an administrator. A server with `cosky.auth.enabled: false` asks for nothing.
 
 ## Pages
 
@@ -22,7 +22,7 @@ The namespace selector in the header decides what every page shows.
 | **Dashboard** | Counts of services, instances, Configs and namespaces, and the topology of who watches whom |
 | **Configuration** | Create, edit, delete, import and export Configs; compare any revision with the current one, and roll back |
 | **Service** | Services and their instances, leased or fixed; add, edit and delete instances |
-| **Namespace** | Create and delete namespaces. Only an empty one can be deleted, and not the one selected. |
+| **Namespace** | Create and delete namespaces, and open **Connect** for ready-to-copy application settings and a token for the namespace's own ServiceAccount. Only an empty namespace can be deleted, and not the one selected. |
 | **Service Account** | Accounts and their tokens. A new token shows once, so copy it then. |
 | **Role** and **Role Binding** | Who may do what, and where |
 
@@ -32,7 +32,7 @@ A list shows 10 rows a page. **Rows per page**, under the list, shows 20, 50 or 
 
 ## Staying current
 
-The Configuration and Service pages follow changes as they happen, over a server-sent event stream, without a reload. A stream that breaks or goes silent is opened again. The first page reads its counts every 30 seconds, so that it does not hold a connection of its own: browsers allow few per server over HTTP/1.1.
+The Configuration, Service and Namespace pages follow changes as they happen, over a server-sent event stream, without a reload. A stream that breaks or stays silent for 30 seconds is opened again. The first page reads its counts, topology and namespaces every 30 seconds, so that it does not hold a connection of its own: browsers allow few per server over HTTP/1.1.
 
 ## Editing safely
 
@@ -61,4 +61,4 @@ location /cosky/ {
 }
 ```
 
-To serve the files of `dashboard/dist` from somewhere else instead, serve them at the path, and pass on only `/cosky/v1/` to the server's `/v1/`, unbuffered: the page expects the API next to it, on its own origin, since the server has no CORS.
+To serve the files of `dashboard/dist` from somewhere else instead, serve them at the path, and pass on only `/cosky/v1/` to the server's `/v1/`, unbuffered: the page expects the API next to it, on its own origin, since the server has no CORS. The header shows the page's host as the environment name by default; if you build `dashboard/dist` yourself, set `VITE_ENVIRONMENT_NAME` at build time to display a custom name instead.

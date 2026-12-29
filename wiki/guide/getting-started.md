@@ -9,7 +9,7 @@ description: Run a CoSky server, serve a Config to a Spring Boot application, an
 8.0 is a new system, which applications on 6.x cannot see: [Moving from 6.x](./upgrade-8.md) explains the cutover. `ahoowang/cosky:latest` is 8.0, so a 6.x deployment names its version, such as `6.2.0`. The documentation of 6.x is in the [`v6` branch](https://github.com/Ahoo-Wang/CoSky/tree/v6/wiki/guide).
 :::
 
-This takes a server in development mode and a Spring Boot 4 application. [Requirements](./requirements.md) lists the versions.
+For developers trying CoSky for the first time: this guide walks through starting a local server in development mode, serving a live-refreshing Config to a Spring Boot 4 application, and calling it by service name from another application. [Requirements](./requirements.md) lists the supported versions.
 
 ## 1. Start a server
 
@@ -79,10 +79,11 @@ It answers `Bonjour, World`. Write the Config again with another greeting, and t
 
 ## 5. Find it from another application
 
-A second application calls the provider by its service name. It takes the same dependencies, and `spring-cloud-starter-loadbalancer`:
+A second application calls the provider by its service name. It takes the same dependencies, plus `spring-cloud-starter-loadbalancer` (and `kotlinx-coroutines-reactor` for the `suspend` handler below):
 
 ```kotlin
 implementation("org.springframework.cloud:spring-cloud-starter-loadbalancer")
+implementation("org.jetbrains.kotlinx:kotlinx-coroutines-reactor")
 ```
 
 ```yaml
@@ -131,7 +132,7 @@ runtimeOnly("io.netty:netty-resolver-dns-native-macos::osx-aarch_64")
 
 ## 6. Look around
 
-Open the [Dashboard](./dashboard.md) at <http://localhost:8080>. Instances show up under **Service**, with **Leased** next to them, and the topology on the first page shows who calls whom. The server records the topology every 30 seconds ([`cosky.view.topology-flush-interval`](./properties.md)), so the consumer shows up there, and here, up to half a minute after it starts:
+Open the [Dashboard](./dashboard.md) at <http://localhost:8080>. Instances show up under **Service**, with **Leased** next to them, and the topology on the first page shows who calls whom. The server records the topology every 30 seconds ([`cosky.view.topology-flush-interval`](./properties.md#watch-and-reads)), so the consumer shows up there, and here, up to half a minute after it starts:
 
 ```bash
 curl localhost:8080/v1/namespaces/default/views/topology
@@ -139,7 +140,7 @@ curl localhost:8080/v1/namespaces/default/views/topology
 
 ## See it run
 
-The repository holds this as a working example. `examples/README.md` walks through it:
+The repository holds this as a working example. [`examples/README.md`](https://github.com/Ahoo-Wang/CoSky/blob/main/examples/README.md) walks through it:
 
 ```bash
 ./gradlew :server:run --args='--dev'

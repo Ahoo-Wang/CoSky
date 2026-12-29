@@ -73,17 +73,18 @@ cosky:
 
 ## 从 6.x 迁移
 
-8.0 是一套新系统：6.x 和 8.0 的应用互相看不到对方，所以要一起迁移。[从 6.x 迁移](wiki/zh/guide/upgrade-8.md)说明了切换步骤，[`cosky-migrate`](migration) 负责导入 Config，并报告需要手工重建的内容。
+8.0 是一套新系统：6.x 和 8.0 的应用互相看不到对方，所以要一起迁移。[从 6.x 迁移](https://cosky.ahoo.me/zh/guide/upgrade-8)说明了切换步骤，[`cosky-migrate`](migration) 负责导入 Config，并报告需要手工重建的内容。
 
 ## 文档
 
 | | |
 |---|---|
-| [概述](https://cosky.ahoo.me/zh/guide/) | CoSky 是什么，适合什么场景 |
+| [概述](https://cosky.ahoo.me/zh/guide/) · [快速开始](https://cosky.ahoo.me/zh/guide/getting-started) | CoSky 是什么、适合什么场景与快速上手 |
 | [配置管理](https://cosky.ahoo.me/zh/guide/configuration) · [服务发现](https://cosky.ahoo.me/zh/guide/service-discovery) · [SDK](https://cosky.ahoo.me/zh/guide/sdk) | 使用 |
-| [部署](https://cosky.ahoo.me/zh/guide/deployment) · [安全](https://cosky.ahoo.me/zh/guide/security) · [控制台](https://cosky.ahoo.me/zh/guide/dashboard) | 运维 |
-| [配置属性](https://cosky.ahoo.me/zh/guide/properties) · [REST API](https://cosky.ahoo.me/zh/guide/rest-api) · [需求](https://cosky.ahoo.me/zh/guide/requirements) | 参考 |
+| [部署](https://cosky.ahoo.me/zh/guide/deployment) · [安全](https://cosky.ahoo.me/zh/guide/security) · [控制台](https://cosky.ahoo.me/zh/guide/dashboard) · [备份与恢复](https://cosky.ahoo.me/zh/guide/backup) · [故障排查](https://cosky.ahoo.me/zh/guide/troubleshooting) · [升级](https://cosky.ahoo.me/zh/guide/upgrading) · [从 6.x 迁移](https://cosky.ahoo.me/zh/guide/upgrade-8) | 运维与升级 |
+| [配置属性](https://cosky.ahoo.me/zh/guide/properties) · [REST API](https://cosky.ahoo.me/zh/guide/rest-api) · [环境要求](https://cosky.ahoo.me/zh/guide/requirements) | 参考 |
 | [架构](https://cosky.ahoo.me/zh/guide/architecture) · [性能](https://cosky.ahoo.me/zh/guide/performance) | 原理 |
+| [内部实现](https://cosky.ahoo.me/zh/guide/internals) | 参与贡献 |
 
 ## 参与贡献
 

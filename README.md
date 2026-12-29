@@ -73,17 +73,18 @@ Open the Dashboard at <http://localhost:8080>. The [Getting Started](https://cos
 
 ## Moving from 6.x
 
-8.0 is a new system: applications on 6.x and 8.0 cannot see each other, so they move together. [Moving from 6.x](wiki/guide/upgrade-8.md) explains the cutover, and [`cosky-migrate`](migration) imports the Configs and reports what to rebuild by hand.
+8.0 is a new system: applications on 6.x and 8.0 cannot see each other, so they move together. [Moving from 6.x](https://cosky.ahoo.me/guide/upgrade-8) explains the cutover, and [`cosky-migrate`](migration) imports the Configs and reports what to rebuild by hand.
 
 ## Documentation
 
 | | |
 |---|---|
-| [Overview](https://cosky.ahoo.me/guide/) | What CoSky is, and when it fits |
+| [Overview](https://cosky.ahoo.me/guide/) · [Getting Started](https://cosky.ahoo.me/guide/getting-started) | What CoSky is, when it fits, and a quick walkthrough |
 | [Configuration](https://cosky.ahoo.me/guide/configuration) · [Service Discovery](https://cosky.ahoo.me/guide/service-discovery) · [SDK](https://cosky.ahoo.me/guide/sdk) | Using it |
-| [Deployment](https://cosky.ahoo.me/guide/deployment) · [Security](https://cosky.ahoo.me/guide/security) · [Dashboard](https://cosky.ahoo.me/guide/dashboard) | Running it |
+| [Deployment](https://cosky.ahoo.me/guide/deployment) · [Security](https://cosky.ahoo.me/guide/security) · [Dashboard](https://cosky.ahoo.me/guide/dashboard) · [Backup and Restore](https://cosky.ahoo.me/guide/backup) · [Troubleshooting](https://cosky.ahoo.me/guide/troubleshooting) · [Upgrading](https://cosky.ahoo.me/guide/upgrading) · [Moving from 6.x](https://cosky.ahoo.me/guide/upgrade-8) | Running and upgrading it |
 | [Properties](https://cosky.ahoo.me/guide/properties) · [REST API](https://cosky.ahoo.me/guide/rest-api) · [Requirements](https://cosky.ahoo.me/guide/requirements) | Reference |
 | [Architecture](https://cosky.ahoo.me/guide/architecture) · [Performance](https://cosky.ahoo.me/guide/performance) | How it works |
+| [Internals](https://cosky.ahoo.me/guide/internals) | Contributing |
 
 ## Contributing
 

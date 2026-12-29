@@ -5,7 +5,7 @@ description: 用 token 或 OIDC 登录，用角色说明谁能做什么，加密
 
 # 安全
 
-每次调用都经过 server 并在那里检查，包括应用的调用。除了 server，没有任何东西接触 Redis，所以请像保护数据本身一样保护 Redis 和它的凭据。
+本页面向在 CoSky server 上配置认证、角色、TLS 和审计日志的运维人员。每次调用都经过 server 并在那里检查，包括应用的调用。除了 server，没有任何东西接触 Redis，所以请像保护数据本身一样保护 Redis 和它的凭据。
 
 ## 谁在调用
 
@@ -16,7 +16,7 @@ description: 用 token 或 OIDC 登录，用角色说明谁能做什么，加密
 
 token 放在 `Authorization: Bearer` 中，gRPC 和 HTTP 相同。server 只保存它的 SHA-256，明文只在创建时显示一次。
 
-一个账号最多持有两个 token，这样轮换时不会中断：创建第二个，把程序迁过去，再吊销第一个。吊销立即生效，已打开的流也不例外。
+一个账号最多持有两个有效 token，这样轮换时不会中断：创建第二个，把程序迁过去，再吊销第一个。创建新 token 时会自动清理已过期的 token，它们不会妨碍轮换。吊销立即生效，已打开的流也不例外。
 
 ### 第一个 token
 
@@ -27,7 +27,7 @@ export COSKY_BOOTSTRAP_TOKEN="cosky_$(openssl rand -hex 8)_$(openssl rand -hex 1
 ```
 
 - **足够强。** secret（第二个 `_` 之后的部分）至少要有 22 个字母和数字，约 128 位；上面的命令生成 32 个十六进制字符。开启鉴权时，server 每次启动都检查它，不管用不用得到；更短或格式不对就拒绝启动，并且不会打印它。
-- **只在不存在任何角色绑定时读取：** 首次启动时，以及 Redis 丢失全部数据之后，见[备份与恢复](./backup.md#redis-丢失全部数据时)。其他时候换一个值不起作用。
+- **只在不存在用户创建的角色绑定时读取：** 首次启动时，以及 Redis 丢失全部数据之后，见[备份与恢复](./backup.md#redis-丢失全部数据时)。server 为 namespace 自动创建的绑定不计入其中。其他时候换一个值不起作用。
 - **吊销之后，** 把环境变量或 Secret 换成一个没人用过的新 token，作为应急凭据保管，或者删除它。保持原样的话，Redis 丢失数据后，已吊销的 token 会重新成为管理员。删除的话，发生这种丢失后谁也无法登录，直到你设置一个并重启。
 - 没有设置时，没有角色绑定的 server 会正常启动并记录一条警告，但谁也无法登录。
 
@@ -53,7 +53,7 @@ cosky:
 
 server 用提供方的密钥检查签名、签发者、受众和有效期。`sub` 成为 `USER` 名称，`groups` 声明（见 `groups-claim`）成为 `GROUP` 名称。token 的受众必须是 `audience`，没有设置时是 client。
 
-Dashboard 通过带 PKCE 的授权码流程登录，所以要把 `cosky-dashboard` 注册为公开客户端，并把 Dashboard 的地址设为重定向 URI 和退出登录后的返回地址。提供方必须允许这个来源调用它的 token 端点，浏览器和 server 也必须能通过同一个地址访问签发者。`GET /v1/auth/config` 在登录前把这些公开值提供给页面，不包含其他内容。
+Dashboard 通过带 PKCE 的授权码流程登录，所以要把 `cosky-dashboard` 注册为公开客户端，并把 Dashboard 的地址设为重定向 URI 和退出登录后的返回地址。提供方必须允许这个来源调用它的 token 端点，浏览器和 server 也必须能通过同一个地址访问签发者。同时设置了 `issuer` 和 `client-id` 时，`GET /v1/auth/config` 会在登录前把这些公开值（`issuer`、`clientId`、`scopes`）提供给页面，不包含其他内容。
 
 `scopes` 默认是 `openid` 和 `profile`。只有提供方确实有某个 scope 时才添加，因为它会拒绝不认识的 scope。有些提供方要求某个 scope 才返回分组，有些要求 `offline_access` 才发放 refresh token。
 
@@ -88,7 +88,7 @@ curl -X PUT localhost:8080/v1/rolebindings/devs-view \
 
 ### 给应用的 token
 
-每个 namespace 都自带一个同名的 ServiceAccount，在这个 namespace 中绑定了 `client`。同一个 namespace 的应用共用它的 token 就能接入，不需要别的准备。token 只需创建一次：在 Dashboard 的 **Security** 下，对与 namespace 同名的账号点 **Create token**；或者在 `COSKY_TOKEN` 中放管理员的 token，然后：
+每个 namespace 都自带一个同名的 ServiceAccount，在这个 namespace 中绑定了 `client`。同一个 namespace 的应用共用它的 token 就能接入，不需要别的准备。token 只需创建一次：在 Dashboard 的 **Namespace** 页面点 **Connect** → **Create token**（或在 **Security → Service Account** 下对与 namespace 同名的账号点 **New token**）；或者在 `COSKY_TOKEN` 中放管理员的 token，然后：
 
 ```bash
 curl -X POST localhost:8080/v1/serviceaccounts/prod/tokens \
@@ -148,7 +148,8 @@ curl -X POST localhost:8080/v1/serviceaccounts/order/tokens \
 - 能写 Role、RoleBinding 和 ServiceAccount 的人，仍然可以收回别人的权限，并把自己持有的权限授予任何人：只授予负责管理权限的人。
 - `GET` 包括列表，列表中只出现规则允许的对象。
 - 租约属于创建它的主体，所以一个账号不能把实例挂到别人的租约上。
-- 角色的变化会影响已打开的 Watch 流：失去权限的流会被取消。
+- 角色的变化会影响已打开的 Watch 流：失去权限的流会被取消，允许的对象名称范围发生变化的流会重新开始并获取新的快照。
+- 通过 REST 写入时，调用方没有权限的请求会在读取请求体之前被拒绝，并照常记录一条审计日志。
 
 `GET /v1/me` 显示 server 认为你是谁，以及你的有效规则。
 
@@ -202,13 +203,14 @@ management:
 
 ## 审计
 
-每次写入和每次登录失败都是日志中的一行 JSON，包含时间、主体、动作、类型、namespace、名称、revision、结果和远端地址。Config 内容和 token 不会出现。server 自己不保存审计数据：请用日志系统收集这些行，保留多久也由它决定。
+每次写入（包括因缺少权限被拒绝的写入，REST 上在读取请求体之前即拒绝）和每次登录失败都是 `cosky.audit` logger 中的一行 JSON，包含 `time`、`subject`、`verb`、`kind`、`namespace`、`name`、`revision`、`result` 和 `remote` 字段（不适用的字段省略）。Config 内容和 token 不会出现。server 自己不保存审计数据：请用日志系统收集这些行，保留多久也由它决定。
 
 ## 没有保护的内容
 
 - Config 内容没有加密，无论是在 Redis 还是在客户端[快照](./sdk.md#快照)里。
 - 能访问 Redis 的人可以读取和修改一切，绕过以上所有措施。给 server 一个专用的 Redis 用户，网络与他人共用时再加上 TLS：见[部署](./deployment.md#凭据与-tls)。
 - 实例元数据对任何有权读取该实例的人可见。
-- REST API 的文档 `/v3/api-docs` 和 Swagger UI `/swagger-ui.html` 不需要 token，从中发出的调用需要。`springdoc.api-docs.enabled=false` 同时关闭两者。
+- `GET /v1/auth/config` 不需要 token：它只在同时设置了 `issuer` 和 `client-id` 时返回公开的 OIDC 客户端配置（`issuer`、`clientId`、`scopes`），否则返回空对象。
+- REST API 的文档 `/v3/api-docs` 和 Swagger UI `/swagger-ui.html` 不需要 token，从中发出的调用需要。`springdoc.api-docs.enabled=false` 同时关闭两者；`springdoc.swagger-ui.enabled=false` 只关闭 Swagger UI。
 - `/actuator/health`、`/actuator/info` 和 `/actuator/prometheus` 不需要 token，指标中包含 namespace 名称。没有移走时它们在 8080 端口上：请像 `k8s/base` 那样给它们一个[单独的端口](./deployment.md#actuator-使用单独端口)，只让探针和 Prometheus 访问。
 - 9090 端口上的 gRPC 健康检查不需要 token。gRPC 反射默认关闭，可用 `spring.grpc.server.reflection.enabled` 打开。

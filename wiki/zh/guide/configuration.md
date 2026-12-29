@@ -5,12 +5,14 @@ description: 由 CoSky 提供 Spring 属性，实时刷新，并保留 revision�
 
 # 配置管理
 
+面向通过 CoSky 加载 Spring Boot 属性的应用开发者，以及管理 Config 的运维人员：本页说明 Config 规则、`spring.config.import`、实时刷新、revision、回滚和 zip 导入导出。
+
 **Config** 是 namespace 中一份有名称的文档，包含名称、格式和内容，内容最大 1 MiB。
 
 | 字段 | 规则 |
 |---|---|
-| 名称 | 字母、数字、`.`、`_`、`-` 和 `/`，最长 253 个字符。`shared/datasource.yaml` 是一个名称。 |
-| 格式 | `YAML`、`JSON`、`PROPERTIES` 或 `TEXT`，随 Config 声明。只有导入 zip 文件时才按扩展名推断。 |
+| 名称 | 字母、数字、`.`、`_`、`-` 和 `/`，最长 253 个字符，不能以 `/` 开头或结尾，不能包含 `//`，也不能有 `.` 或 `..` 路径段。`shared/datasource.yaml` 是一个名称。 |
+| 格式 | `YAML`、`JSON`、`PROPERTIES` 或 `TEXT`，随 Config 声明。只有导入 zip 文件时才为新建的 Config 按扩展名推断（`.yaml`/`.yml`、`.json`、`.properties`，其余为 `TEXT`）；覆盖已有 Config 时保留它原有的格式和标签。 |
 | 内容 | UTF-8。server 保存它的 SHA-256，你可以用来比较，但不能设置。 |
 
 ## 加载到 Spring
@@ -28,7 +30,7 @@ cosky:
 - 一开始只有 `default`。使用其他 namespace 之前要先创建：`curl -X PUT localhost:8080/v1/namespaces/prod -H "Authorization: Bearer $COSKY_TOKEN" -H 'Content-Type: application/json' -d '{"namespace":{}}'`。
 - `cosky:` 不带 `optional:` 时，Config 加载失败会让应用启动失败，包括连不上任何 server 且没有快照的情况。server 拒绝时会立即失败，日志中会说明原因。
 - YAML 和 JSON 按 YAML 解析，properties 按 properties 解析。TEXT 类型的 Config 成为一个以 Config 名命名的属性。
-- `cosky.config.load-timeout`（5 秒）限制一次导入等待 server 的时间。
+- [`cosky.config.load-timeout`](./properties.md#spring-boot-starter)（5 秒）限制一次导入等待 server 的时间。全部 starter 配置项见[配置属性](./properties.md#spring-boot-starter)。
 - 导入时使用读取到该文档为止已知的 `cosky.*` 连接，所以这些设置要放在同一个文档或环境变量中。见[按 profile 设置](#按-profile-设置)。
 
 ### 按 profile 设置
@@ -95,13 +97,15 @@ Dashboard 总是发送前两者之一，所以不会覆盖别人的修改。写�
 每个 Config 保留最近 20 个 revision，新的在前：
 
 ```bash
-curl localhost:8080/v1/namespaces/prod/configs/app.yaml/history
+curl localhost:8080/v1/namespaces/prod/configs/app.yaml/history \
+  -H "Authorization: Bearer $COSKY_TOKEN"
 ```
 
 回滚是把较早 revision 的内容写成一个新 revision，所以历史只增不减：
 
 ```bash
 curl -X POST localhost:8080/v1/namespaces/prod/configs/app.yaml:rollback \
+  -H "Authorization: Bearer $COSKY_TOKEN" \
   -H 'Content-Type: application/json' -d '{"toRevision":"41"}'
 ```
 
@@ -109,17 +113,20 @@ curl -X POST localhost:8080/v1/namespaces/prod/configs/app.yaml:rollback \
 
 ## 导入与导出
 
-zip 文件可以一次移动多个 Config。每个条目的路径就是 Config 名称，扩展名决定格式。
+zip 文件可以一次移动多个 Config。每个条目的路径就是 Config 名称，扩展名决定新建 Config 的格式。
 
 ```bash
-curl -o configs.zip localhost:8080/v1/namespaces/prod/configs:export
+curl -o configs.zip localhost:8080/v1/namespaces/prod/configs:export \
+  -H "Authorization: Bearer $COSKY_TOKEN"
 ```
 
 ```bash
-curl -X POST localhost:8080/v1/namespaces/staging/configs:import --data-binary @configs.zip
+curl -X POST localhost:8080/v1/namespaces/staging/configs:import \
+  -H "Authorization: Bearer $COSKY_TOKEN" \
+  --data-binary @configs.zip
 ```
 
-导入会覆盖同名 Config，一次最多 10,000 个条目。压缩包中的目录会被跳过，并且必须为空。
+导入会覆盖同名 Config（保留其原有格式和标签），一次最多 10,000 个条目，压缩包大小不超过[固定限制](./properties.md#固定限制)（64 MiB）。压缩包中的目录会被跳过，并且必须为空。
 
 ## 保管机密
 

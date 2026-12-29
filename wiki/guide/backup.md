@@ -18,8 +18,8 @@ All of CoSky's keys begin with `cosky:`, and each namespace's keys share the has
 | Each namespace's change log | Up to `cosky.watch.window` entries and `cosky.watch.window-bytes`. Clients resume from it. |
 | Each namespace's revision and epoch | What a client's position means, as [Architecture](./architecture.md#when-redis-loses-writes) explains |
 | Leases, with their expiry, TTL and owner | The instances attached to one go when it expires |
-| The topology | Written again by every replica every 30 seconds |
-| The reaper's lock | Held for seconds |
+| The topology | Written again by every replica every 30 seconds (`cosky.view.topology-flush-interval`), and expires after three intervals unless refreshed |
+| The reaper's lock | Held for seconds (`cosky.lease.lock-ttl`, 15 seconds by default) |
 
 Tokens are kept as their SHA-256 only, so a backup holds none that could be used. It does hold Config contents as they are, unencrypted: protect backups as you protect Redis.
 

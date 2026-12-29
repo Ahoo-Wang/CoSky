@@ -5,7 +5,7 @@ description: Sign in with tokens or OIDC, say who may do what with roles, encryp
 
 # Security
 
-Every call goes through the server and is checked there, including what applications do. Nothing but the server touches Redis, so protect Redis and its credentials as you would the data itself.
+This page is for operators configuring authentication, roles, TLS, and audit logging on the CoSky server. Every call goes through the server and is checked there, including what applications do. Nothing but the server touches Redis, so protect Redis and its credentials as you would the data itself.
 
 ## Who is calling
 
@@ -16,7 +16,7 @@ Every call goes through the server and is checked there, including what applicat
 
 A token goes in `Authorization: Bearer`, over gRPC and HTTP alike. The server keeps only its SHA-256, and shows the plaintext once, when creating it.
 
-An account holds at most two tokens, which allows rotating without a gap: create the second, move the programs over, revoke the first. Revoking takes effect at once, including on open streams.
+An account holds at most two valid tokens, which allows rotating without a gap: create the second, move the programs over, revoke the first. Expired tokens are cleared when a new one is created, so they do not block rotation. Revoking takes effect at once, including on open streams.
 
 ### The first token
 
@@ -27,7 +27,7 @@ export COSKY_BOOTSTRAP_TOKEN="cosky_$(openssl rand -hex 8)_$(openssl rand -hex 1
 ```
 
 - **Strong enough.** The secret, after the second `_`, takes at least 22 letters and digits, about 128 bits; the command above gives 32 hex digits. With auth on, the server checks the token at every start, used or not, and refuses to start with a shorter one or one of another shape, without printing it.
-- **Read only while no role binding exists:** on the first start, and again when Redis loses everything, as [Backup and Restore](./backup.md#when-redis-loses-everything) explains. Otherwise another value does nothing.
+- **Read only while no user-created RoleBinding exists:** on the first start, and again when Redis loses everything, as [Backup and Restore](./backup.md#when-redis-loses-everything) explains. The bindings the server makes for namespaces do not count. Otherwise another value does nothing.
 - **After revoking it,** set the variable or Secret to a new token nobody has used, kept as a break-glass, or remove it. Left as it is, a Redis that loses its data makes the revoked token the admin again. Removed, nobody can sign in after such a loss until you set one and restart.
 - Without it, a server with no role binding starts and logs a warning, and nobody can sign in.
 
@@ -53,7 +53,7 @@ cosky:
 
 The server checks signature, issuer, audience and expiry against the provider's keys. `sub` becomes the `USER` name, and the `groups` claim (see `groups-claim`) the `GROUP` names. The token's audience must be `audience`, or the client when that is not set.
 
-The Dashboard signs in through the authorization code flow with PKCE, so register `cosky-dashboard` as a public client, with the Dashboard's address as its redirect URI and as the address to return to after signing out. The provider must allow that origin to call its token endpoint, and browsers and the server must reach the issuer at the same address. `GET /v1/auth/config` gives the page these public values before anyone has signed in, and holds nothing else.
+The Dashboard signs in through the authorization code flow with PKCE, so register `cosky-dashboard` as a public client, with the Dashboard's address as its redirect URI and as the address to return to after signing out. The provider must allow that origin to call its token endpoint, and browsers and the server must reach the issuer at the same address. `GET /v1/auth/config` gives the page these public values (`issuer`, `clientId`, `scopes`) before anyone has signed in when both `issuer` and `client-id` are set, and holds nothing else.
 
 `scopes` defaults to `openid` and `profile`. Add a scope only if your provider has it, because it refuses a request for one it does not know. Some providers ask for one to send groups, and some for `offline_access` to give a refresh token.
 
@@ -88,7 +88,7 @@ A **Role** holds rules, and a **RoleBinding** gives a role to subjects in some n
 
 ### A token for an application
 
-Every namespace comes with a ServiceAccount of its own name, bound to `client` there. The applications of a namespace share its token and need nothing else. Create the token once, in the Dashboard under **Security** with **Create token** on the account named like the namespace, or with an admin's token in `COSKY_TOKEN`:
+Every namespace comes with a ServiceAccount of its own name, bound to `client` there. The applications of a namespace share its token and need nothing else. Create the token once: in the Dashboard under **Namespace** with **Connect** → **Create token** (or under **Security → Service Account** with **New token** on the account named like the namespace), or with an admin's token in `COSKY_TOKEN`:
 
 ```bash
 curl -X POST localhost:8080/v1/serviceaccounts/prod/tokens \
@@ -148,7 +148,8 @@ Your own roles look like this:
 - Writing Roles, RoleBindings and ServiceAccounts still lets someone take access away from others, and give anyone what they hold themselves: grant it to those who manage access.
 - `GET` includes lists, and only what the rule allows shows up in them.
 - A lease belongs to whoever took it, so one account cannot attach its instances to another's lease.
-- A change to a role reaches open Watch streams: one that lost permission is canceled.
+- A change to a role reaches open Watch streams: one that lost permission is canceled, and one whose allowed names changed starts over with a new snapshot.
+- On REST, a write the caller has no permission for is refused before the request body is read, and still leaves an audit line.
 
 `GET /v1/me` shows who the server thinks you are, and your effective rules.
 
@@ -202,13 +203,14 @@ management:
 
 ## Audit
 
-Each write and each failed sign-in is one JSON line in the log, with the time, subject, verb, kind, namespace, name, revision, outcome and remote address. Config contents and tokens never appear. The server keeps no audit data of its own: collect the lines with your log system, which also decides how long they stay.
+Each write (including one refused for lack of permission, before the body is read on REST) and each failed sign-in is one JSON line on the `cosky.audit` logger, with the fields `time`, `subject`, `verb`, `kind`, `namespace`, `name`, `revision`, `result` and `remote` (omitting fields that do not apply). Config contents and tokens never appear. The server keeps no audit data of its own: collect the lines with your log system, which also decides how long they stay.
 
 ## What is not protected
 
 - Config contents are not encrypted, in Redis or in client [snapshots](./sdk.md#snapshots).
 - Anyone who can reach Redis can read and change everything, past all of the above. Give the server a Redis user of its own, over TLS where others share the network: see [Deployment](./deployment.md#credentials-and-tls).
 - Instance metadata is visible to anyone allowed to read the instance.
-- The REST API's document, `/v3/api-docs`, and Swagger UI, `/swagger-ui.html`, need no token; calls made from it do. `springdoc.api-docs.enabled=false` turns both off.
+- `GET /v1/auth/config` needs no token: it returns only the public OIDC client settings (`issuer`, `clientId`, `scopes`) when both `issuer` and `client-id` are set, and an empty object otherwise.
+- The REST API's document, `/v3/api-docs`, and Swagger UI, `/swagger-ui.html`, need no token; calls made from it do. `springdoc.api-docs.enabled=false` turns both off; `springdoc.swagger-ui.enabled=false` turns off Swagger UI only.
 - `/actuator/health`, `/actuator/info` and `/actuator/prometheus` need no token, and the metrics name your namespaces. They are on port 8080 unless moved: give them [a port of their own](./deployment.md#actuator-on-its-own-port) that only the probes and Prometheus reach, as `k8s/base` does.
 - gRPC health on port 9090 needs no token. gRPC reflection is off, and `spring.grpc.server.reflection.enabled` turns it on.

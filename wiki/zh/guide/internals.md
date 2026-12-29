@@ -18,12 +18,13 @@ description: 仓库如何组织和测试，供开发 CoSky 本身的人参考。
 | `client` | 连接、Watch、租约、快照、负载均衡。不含 Spring 和 Redis。 | `api` |
 | `spring-boot-starter` | ConfigData 加载、刷新、发现、注册 | `client` |
 | `conformance-test` | Store 和协议必须通过的测试套件 | `store`、`client` |
+| `cross-version-test` | 与上一正式版并排运行的滚动升级与跨版本客户端/服务端兼容性测试 | `server`、`client` |
 | `migration` | `cosky-migrate`。唯一了解 6.x 的模块。 | `api` |
 | `examples` | 一个 provider、一个 consumer，以及运行它们的测试 | starter |
 | `dashboard` | React 前端，有自己的构建 | REST API |
 | `wiki` | 本站 | |
 
-辅助构建和测试的模块放在各自的目录里，Gradle 路径不变：`platform/` 下是 `bom` 和 `dependencies`，`testing/` 下是 `test`、`conformance-test` 和 `code-coverage-report`。
+辅助构建和测试的模块放在各自的目录里，Gradle 路径不变：`platform/` 下是 `bom` 和 `dependencies`，`testing/` 下是 `test`、`conformance-test`、`cross-version-test` 和 `code-coverage-report`（`testing/failover/` 下另放独立的 Docker 故障切换测量脚本）。
 
 两条规则把这些维系在一起：除了 server，没有任何东西接触 Store，客户端也看不到 Redis；两种协议是同一份契约，REST 由与 gRPC 相同的 proto 映射而来。
 
@@ -45,20 +46,27 @@ pnpm --dir dashboard install && pnpm --dir dashboard build
 
 | 层次 | 位置 | 针对 |
 |---|---|---|
-| Store 一致性 | `conformance-test`，由 `store` 和 `store-redis` 运行 | 内存、Redis、Redis Cluster |
+| Store 一致性 | `conformance-test`，由 `store` 和 `store-redis` 运行 | 内存、Redis、Redis Cluster、Redis Sentinel |
 | 协议一致性 | `conformance-test`，由 `server` 运行 | 通过 gRPC 访问真实服务 |
 | 协议对等 | `ProtocolParityTest` | 同一请求经 gRPC 和 REST 的结果相同 |
 | 故障 | `FaultInjectionTest` | Toxiproxy 后面的真实 server：分区、慢链路、挂起的存储 |
-| 故障切换 | `RedisStoreFailoverTest` | 丢失写入的真实 Redis |
+| 故障切换与丢写 | `RedisStoreFailoverTest`、`RedisStoreClusterFailoverTest`、`RedisStoreSentinelFailoverTest`、`RedisStoreClusterNodeFailureTest`、`RefusedRotationTest` | 丢写与时间线分叉、Redis Cluster 与 Sentinel 主节点故障切换、无副本分片节点宕机，以及 `min-replicas-to-write` 下主节点拒写 |
+| 跨版本 | `testing/cross-version-test`（`./gradlew :cross-version-test:crossVersionTest`，不含在 `check` 中） | 同一 Redis 上两个版本的 server、基线版本的客户端/starter/协议套件对接当前 server，以及当前客户端对接基线镜像 |
 | 端到端 | `examples/e2e` | 作为独立进程运行的 server、provider 和 consumer |
 | TLS | `TlsEndToEndTest` | 两个端口，使用生成的证书 |
 | Dashboard | `dashboard/tests/ui` | 行为与 server 相同的 mock |
 | 针对镜像的 Dashboard | `dashboard/tests/ui/real-backend.spec.ts` | 镜像托管的页面，连接该镜像 |
-| 迁移 | `migration` | 真实 Redis 和真实 server |
+| 迁移 | `migration` | 真实 Redis、6.x server 和 8.x server |
 
-行覆盖率下限是 90%，由 `./gradlew build` 强制。新行为应该在去掉实现时让某个测试失败，请实际试一下。
+汇总覆盖率下限是 90% 行覆盖率和 70% 分支覆盖率，由 `./gradlew check`（以及 `./gradlew build`）强制。新行为应该在去掉实现时让某个测试失败，请实际试一下。
 
-每个 PR 还会运行 Redis 7.0 和 Valkey 8、CodeQL，以及构建镜像、启动并驱动它的任务。
+每个 PR 还会运行：
+
+- **Redis Compatibility**：在 `redis:7.0-alpine`、`redis:8.12-alpine` 和 `valkey/valkey:8-alpine` 上运行 `:store-redis:test`。
+- **8.x 契约冻结检查**（自 `8.0.0-rc.1` 起为必需检查，见 `CONTRIBUTING.md`）：**Proto Compatibility**（`:api:bufBreaking`）、**ABI Compatibility**（`checkKotlinAbi` 与 `.github/scripts/api-only-grows.sh`）、**REST Compatibility**（`oasdiff breaking`）和 **Properties and Metrics Compatibility**（`.github/scripts/names-only-grow.sh`，由 `ConfigurationMetadataTest` 和 `MetricsReferenceTest` 守住代码与文档一致）。
+- **Cross-Version Compatibility**：与已发布的基线版本并排运行 `:cross-version-test:crossVersionTest`。
+- **镜像、Dashboard 与 Kubernetes**（`Push Docker image`）：Dashboard 代码检查、构建、单测与覆盖率、`k8s/` 清单校验、镜像冒烟测试、在真实 k3s 集群部署与滚动重启，以及针对镜像托管页面的 `dashboard/tests/ui/real-backend.spec.ts`。
+- **CodeQL**、**Codecov**，以及改动 `wiki/**` 时的 **Wiki** 构建、LLM 索引新鲜度检查和 Mermaid 校验。
 
 ## Lua
 
