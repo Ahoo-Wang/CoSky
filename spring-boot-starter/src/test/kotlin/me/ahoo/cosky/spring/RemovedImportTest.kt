@@ -185,6 +185,7 @@ class RemovedImportTest {
         val context = application(
             "--spring.config.import=cosky:a.yaml,cosky:b.yaml",
             "--cosky.config.refresh.enabled=false",
+            "--management.endpoint.env.post.valid-keys-regex=unrelated",
         )
         val configs = context.getBean(CoSkyClient::class.java).namespace(TestCoSkyServer.NAMESPACE).configs
         val refresher = context.getBean(ContextRefresher::class.java)
