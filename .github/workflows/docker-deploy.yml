@@ -232,7 +232,7 @@ jobs:
       # Only a release tag publishes an image. A pre-release gets its version alone, so `latest` stays on the stable one.
       - name: Build and push
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           platforms: linux/amd64,linux/arm64
           context: server
